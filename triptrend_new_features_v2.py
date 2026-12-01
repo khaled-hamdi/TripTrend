@@ -798,7 +798,7 @@ def render_advertiser_notice(config=None):
     settings = (config or {}).get("_settings", {})
     monthly = settings.get("monthly_campaign_price", 10)
     quarterly = settings.get("quarterly_campaign_price", 20)
-    lifetime = settings.get("lifetime_listing_price", 10)
+    lifetime = settings.get("lifetime_listing_price", 5)
     phone = str(settings.get("cooperation_phone", "")).strip()
     email = str(settings.get("cooperation_email", "")).strip()
     st.info(f"Campaign pricing: **${monthly} for one month** or **${quarterly} for three months**. Every approved new campaign receives a **30-day free trial**. A lifetime directory listing is **${lifetime}**. Contact us for cooperation, partnerships, or a custom campaign.")
