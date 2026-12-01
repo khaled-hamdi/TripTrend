@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from google_sheets_adapter import read_tab, append_rows, ensure_tab
-from triptrend_external_data_v2 import external_events, external_events_for_city, city_prices, city_prices_for_city, external_weather, external_currency, external_flights, city_key, price_history_city_names, external_cities
+from triptrend_external_data_v2 import external_events, external_events_for_city, city_prices, city_prices_for_city, external_weather, external_currency, city_key, price_history_city_names, external_cities
 
 # These tabs are created automatically if the connected native Google Sheet is missing them.
 NEW_TAB_HEADERS = {
@@ -19,7 +19,7 @@ NEW_TAB_HEADERS = {
     "Contributors": ["Contributor_ID", "Username", "Password_or_Hash", "Display_Name", "Email", "Country", "City", "Contributor_Type", "Bio", "Points", "Level", "Status", "Created_At", "Last_Login", "Recovery_Code"],
     "Contributor_Points_Log": ["Point_ID", "Contributor_ID", "Activity_Type", "Reference_ID", "Points", "Status", "Reason", "Created_At", "Approved_By"],
     "Reward_Tiers": ["Tier_ID", "Tier_Name", "Min_Points", "Reward_Type", "Reward_Description", "Active", "Requires_Approval"],
-    "Affiliate_Widgets": ["Widget_ID", "Partner_Name", "Category", "City", "Target_Pages", "Placement", "Widget_Type", "Widget_Code", "Affiliate_URL", "Description", "Priority", "Start_Date", "End_Date", "Status"],
+    "Affiliate_Widgets": ["Widget_ID", "Partner_Name", "Category", "City", "Target_Pages", "Placement", "Widget_Type", "Widget_Code", "Affiliate_URL", "Description", "Priority", "Start_Date", "End_Date", "Status", "Promo_Code", "Promo_Text", "Promo_Expires", "Promo_Terms"],
     "Expert_Questions": ["Question_ID", "Name", "Contact", "City", "Category", "Travel_Date", "Question", "Created_At", "Status", "Priority", "Assigned_To", "Published", "Likes", "Answer_ID"],
     "Expert_Answers": ["Answer_ID", "Question_ID", "Contributor_ID", "Contributor_Name", "Answer", "Data_Summary", "Expert_Notes", "Created_At", "Status", "Helpful_Count", "Report_Count", "Approved_By", "Published"],
     "Data_Requests": ["Request_ID", "Question_ID", "City", "Category", "Description", "Request_Count", "Priority", "Status", "Admin_Notes", "Created_At"],
@@ -93,6 +93,10 @@ def _render_widget(row, key):
     url = str(row.get("Affiliate_URL", "") or "").strip()
     name = str(row.get("Partner_Name", "Travel Partner"))
     desc = str(row.get("Description", "Useful travel service for your trip."))
+    promo_code = str(row.get("Promo_Code", "") or "").strip()
+    promo_text = str(row.get("Promo_Text", "") or "").strip()
+    promo_expires = str(row.get("Promo_Expires", "") or "").strip()
+    promo_terms = str(row.get("Promo_Terms", "") or "").strip()
     with st.container(border=True):
         st.markdown(f"**{name}**")
         st.caption(desc)
@@ -102,6 +106,15 @@ def _render_widget(row, key):
             components.html(code, height=220, scrolling=True)
         if url.startswith("http"):
             st.link_button("Explore service", url, key=key)
+        if promo_code:
+            st.markdown("#### 🎁 Partner promo code")
+            if promo_text:
+                st.write(promo_text)
+            st.code(promo_code, language=None)
+            if promo_expires:
+                st.caption(f"Valid until: {promo_expires}")
+            if promo_terms:
+                st.caption(f"Terms: {promo_terms}")
 
 
 def _sheet_dates(values):
@@ -147,6 +160,45 @@ def render_targeted_widgets(page_name: str, city: str = "", limit: int = 6, cate
         st.subheader("Useful for this trip" if page_name == "Plan Your Trip" else "Featured partners")
     for i, (_, row) in enumerate(widgets.sort_values("Priority", ascending=True).head(limit).iterrows()):
         _render_widget(row, f"targeted_{city_key(page_name)}_{i}")
+
+
+def render_promo_codes(city: str = "", limit: int = 12, compact: bool = False):
+    """Show active promo codes from every partner category."""
+    widgets = _records("Affiliate_Widgets")
+    if widgets.empty or "Promo_Code" not in widgets.columns:
+        return
+    status = widgets.get("Status", pd.Series("Active", index=widgets.index)).astype(str).str.casefold()
+    widgets = widgets[status.isin(["active", "featured", "approved"])].copy()
+    widgets = widgets[widgets["Promo_Code"].astype(str).str.strip().ne("")]
+    if city and "City" in widgets.columns:
+        city_keys = widgets["City"].astype(str).map(city_key)
+        widgets = widgets[(city_keys == "") | (city_keys == city_key(city))]
+    today = pd.Timestamp.now().normalize()
+    if "Promo_Expires" in widgets.columns:
+        expiry = _sheet_dates(widgets["Promo_Expires"])
+        widgets = widgets[expiry.isna() | (expiry >= today)]
+    if widgets.empty:
+        return
+    st.subheader("🎁 Partner promo codes" if not compact else "🎁 Offers & promo codes")
+    if not compact:
+        st.caption("Shareable discounts from TripTrend partners. Check the terms and expiry before booking.")
+        st.text_input("Share this promo page", value="?promos=1", key="share_promo_page")
+    cols = st.columns(min(3, len(widgets.head(limit))))
+    for i, (_, row) in enumerate(widgets.sort_values("Priority", ascending=True).head(limit).iterrows()):
+        with cols[i % len(cols)]:
+            with st.container(border=True):
+                st.markdown(f"**{row.get('Partner_Name', 'Partner')}**")
+                st.caption(str(row.get("Category", "Travel service")))
+                if str(row.get("Promo_Text", "")).strip():
+                    st.write(str(row.get("Promo_Text")))
+                st.code(str(row.get("Promo_Code", "")).strip(), language=None)
+                if str(row.get("Promo_Expires", "")).strip():
+                    st.caption(f"Valid until: {row.get('Promo_Expires')}")
+                if str(row.get("Promo_Terms", "")).strip():
+                    st.caption(str(row.get("Promo_Terms")))
+                url = str(row.get("Affiliate_URL", "")).strip()
+                if url.startswith("http"):
+                    st.link_button("Use offer", url, use_container_width=True, key=f"promo_link_{i}_{city_key(str(row.get('Partner_Name', 'partner')))}")
 
 
 def _event_date_series(events):
@@ -324,7 +376,7 @@ def render_daily_pulse_summary(city: str):
     with st.container(border=True):
         st.subheader("📰 TripTrend Today")
         st.caption(headline)
-        items = [("Hotels", "Hotel_Summary"), ("Weather", "Weather_Summary"), ("Currency", "Currency_Summary"), ("Events", "Event_Summary"), ("Flights", "Flight_Summary"), ("Travel tip", "Tip")]
+        items = [("Hotels", "Hotel_Summary"), ("Weather", "Weather_Summary"), ("Currency", "Currency_Summary"), ("Events", "Event_Summary"), ("Travel tip", "Tip")]
         shown = [(label, str(row.get(col, "")).strip()) for label, col in items if str(row.get(col, "")).strip()]
         if shown:
             st.dataframe(pd.DataFrame(shown, columns=["Topic", "Today's update"]), hide_index=True, use_container_width=True)
@@ -377,9 +429,6 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
         city_costs = city_prices()
     food = _records("Food_Prices")
     transport = _records("Transport_Prices")
-    # Flight prices are intentionally not stored or calculated from a static
-    # sheet. Live flight search is supplied by an Affiliate Widget below.
-    flights = pd.DataFrame()
     activities = _records("Activities")
 
     cards = st.columns(4)
@@ -390,9 +439,6 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
 
     st.subheader("Quick Snapshot")
     snapshot = []
-    if not flights.empty:
-        vals = pd.to_numeric(flights.get("Price", flights.get("Price_From", pd.Series(dtype=float))), errors="coerce").dropna()
-        snapshot.append({"Item": "Flights", "Summary": f"From ${vals.min():,.0f}" if not vals.empty else "Data available"})
     if not weather.empty:
         w = weather[weather.get("City", pd.Series(dtype=str)).map(city_key).eq(city_key(city))] if "City" in weather.columns else weather
         if "Forecast_Date" in w.columns:
@@ -429,10 +475,6 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
     else:
         st.info("Additional city information is being collected. You can help by sharing your travel experience.")
 
-    # The widget is filtered to the selected city and Flight category. It is
-    # added from Admin Panel, so no code change is needed for a new partner.
-    render_targeted_widgets("Plan Your Trip", city, limit=3, category="Flights", placement="Flight Section")
-
     st.subheader("📅 Events in this destination")
     if events.empty:
         st.info("No active events have been added for this city yet.")
@@ -462,10 +504,10 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
         if not selected_costs.empty:
             food = selected_costs[selected_costs["Category"].astype(str).str.casefold().str.contains("restaurant|food", na=False)]
             transport = selected_costs[selected_costs["Category"].astype(str).str.casefold().str.contains("transport", na=False)]
-    for key, table in [("Flights", flights), ("Food", food), ("Transport", transport), ("Activities", activities)]:
+    for key, table in [("Food", food), ("Transport", transport), ("Activities", activities)]:
         vals = pd.to_numeric(table.get("Price", table.get("Price_From", pd.Series(dtype=float))), errors="coerce").dropna() if not table.empty else pd.Series(dtype=float)
         if not vals.empty:
-            factor = travelers if key in {"Flights", "Activities"} else nights * travelers
+            factor = travelers if key == "Activities" else nights * travelers
             known_ranges[key] = (vals.min() * factor, vals.max() * factor)
     total_low = sum(x[0] for x in known_ranges.values())
     total_high = sum(x[1] for x in known_ranges.values())
@@ -502,6 +544,7 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
     render_contributor_area(city)
 
     render_targeted_widgets("Plan Your Trip", city, limit=6)
+    render_promo_codes(city, limit=6, compact=True)
 
 
 def _expert_session_id():
@@ -667,7 +710,6 @@ def render_best_dates(city: str, data_loader, data_mode: str):
         st.write(f"**Move Your Trip:** Moving from {by_day.index[-1]} to {by_day.index[0]} could save about **${(by_day.iloc[-1]['mean'] - by_day.iloc[0]['mean']):,.0f}** on average.")
     else:
         st.info(f"A Golden Window needs more distinct historical arrival dates for {visit_date.strftime(chr(37)+chr(65))}.")
-    render_targeted_widgets("Best Dates", city, limit=2, category="Flights", placement="Best Dates")
 
 
 def render_advertiser_account_gate():
@@ -691,5 +733,16 @@ def render_advertiser_account_gate():
     return False
 
 
-def render_advertiser_notice():
-    st.info("Campaign pricing: **$12 for one month** or **$20 for three months**. Every approved new campaign receives a **30-day free trial**. Payment is sent through PayPal to **marketandsellbuy@gmail.com**. The campaign may be published before payment confirmation, subject to admin review.")
+def render_advertiser_notice(config=None):
+    settings = (config or {}).get("_settings", {})
+    monthly = settings.get("monthly_campaign_price", 10)
+    quarterly = settings.get("quarterly_campaign_price", 20)
+    lifetime = settings.get("lifetime_listing_price", 10)
+    phone = str(settings.get("cooperation_phone", "")).strip()
+    email = str(settings.get("cooperation_email", "")).strip()
+    st.info(f"Campaign pricing: **${monthly} for one month** or **${quarterly} for three months**. Every approved new campaign receives a **30-day free trial**. A lifetime directory listing is **${lifetime}**. Contact us for cooperation, partnerships, or a custom campaign.")
+    contacts = []
+    if phone: contacts.append(f"📞 {phone}")
+    if email: contacts.append(f"✉️ {email}")
+    if contacts:
+        st.success("Cooperation contact: " + " · ".join(contacts))

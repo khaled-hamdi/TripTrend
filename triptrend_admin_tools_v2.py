@@ -175,15 +175,19 @@ def render_content_admin():
         with st.form("admin_add_widget"):
             c1, c2 = st.columns(2)
             partner = c1.text_input("Partner name *")
-            category = c2.selectbox("Category", ["Flights", "Hotels", "Car Rentals", "Travel SIM", "Airport Transfer", "Luggage Storage", "Tours", "Other"])
+            category = c2.selectbox("Category", ["Hotels", "Car Rentals", "Travel SIM", "Airport Transfer", "Luggage Storage", "Tours", "Restaurants", "Tour Guides", "Other"])
             city = c1.text_input("City (blank = all cities)")
             page_choices = ["Plan Your Trip", "Best Dates", "Hotel of the Day", "Deal Radar", "Traveler Guide", "Exclusive Deals", "Dashboard"]
             pages = ", ".join(c2.multiselect("Target pages", page_choices, default=["Plan Your Trip"]))
-            placement = c1.selectbox("Placement", ["Flight Section", "Best Dates", "City Hub", "Inline", "Sidebar", "Featured"])
+            placement = c1.selectbox("Placement", ["City Hub", "Inline", "Sidebar", "Featured", "Services"])
             widget_type = c2.selectbox("Type", ["Link", "Widget HTML", "Iframe", "Banner"])
             url = st.text_input("Affiliate URL")
             code = st.text_area("Widget/iframe HTML (optional)")
             desc = st.text_input("One-line description")
+            promo_code = st.text_input("Promo code (optional)", placeholder="WELCOME10")
+            promo_text = st.text_input("Promo description", placeholder="10% off your first booking")
+            promo_expires = st.text_input("Promo expiry date (optional)", placeholder="2026-12-31")
+            promo_terms = st.text_input("Promo terms (optional)", placeholder="New customers only")
             priority = st.number_input("Priority", min_value=1, value=1, step=1)
             start_date = c2.date_input("Start date")
             end_date = c1.date_input("End date")
@@ -195,7 +199,7 @@ def render_content_admin():
                 if end_date < start_date:
                     st.error("End date cannot be before start date.")
                 else:
-                    _append("Affiliate_Widgets", [f"WID-{uuid.uuid4().hex[:8]}", partner, category, city, pages, placement, widget_type, code, url, desc, priority, start_date.isoformat(), end_date.isoformat(), "Active"])
+                    _append("Affiliate_Widgets", [f"WID-{uuid.uuid4().hex[:8]}", partner, category, city, pages, placement, widget_type, code, url, desc, priority, start_date.isoformat(), end_date.isoformat(), "Active", promo_code.strip(), promo_text.strip(), promo_expires.strip(), promo_terms.strip()])
                     st.cache_data.clear()
                     st.success("Partner/widget added. It will appear in the selected context.")
         widgets = _records("Affiliate_Widgets")

@@ -242,7 +242,7 @@ def available_city_names(base_names=()):
     values = list(base_names)
     try:
         tabs = list_tabs()
-        for prefix in ("HOTEL_RAW__", "EV__", "PR__", "FLIGHT__"):
+        for prefix in ("HOTEL_RAW__", "EV__", "PR__"):
             values.extend(_city_from_tab(t, prefix) for t in tabs if str(t).startswith(prefix))
         values.extend(external_cities())
     except Exception:

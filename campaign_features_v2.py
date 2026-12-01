@@ -167,7 +167,24 @@ def _offer_card(row: pd.Series, idx: int, page_name: str = "Monthly Travel Offer
             st.caption("Campaign performance is based on aggregate TripTrend activity and is not a guaranteed booking count.")
 
 
-def render_campaign_page(public_offer_id: str = "") -> None:
+def _campaign_plans(config=None):
+    settings = (config or {}).get("_settings", {})
+    plans = [("Free Trial - 30 Days", 0, 0)]
+    for i in range(1, 5):
+        name = str(settings.get(f"campaign_plan_{i}_name", "")).strip()
+        if not name:
+            continue
+        try:
+            months = int(settings.get(f"campaign_plan_{i}_months", 0))
+            price = float(settings.get(f"campaign_plan_{i}_price", 0))
+        except Exception:
+            continue
+        if months > 0 and price >= 0:
+            plans.append((f"{name} - ${price:g} ({months} months)", months, price))
+    return plans
+
+
+def render_campaign_page(public_offer_id: str = "", config=None) -> None:
     st.title("📣 Monthly Travel Offers & Campaigns")
     st.write("Discover current travel programs, services, creator campaigns, and city offers.")
     offers = _active_offers()
@@ -202,14 +219,15 @@ def render_campaign_page(public_offer_id: str = "") -> None:
             _offer_card(row, idx)
     st.markdown("---")
     st.subheader("Create your campaign")
-    st.caption("Submit one form for a free 30-day trial, a `$12` monthly campaign, or a `$20` three-month campaign. Your content is reviewed before publication.")
+    plan_labels = [x[0] for x in _campaign_plans(config)]
+    st.caption("Submit one form for a free 30-day trial or choose one of the administrator-configured campaign plans. Your content is reviewed before publication.")
     if st.button("Create Your Campaign", type="primary"):
         st.session_state["show_campaign_form"] = True
     if st.session_state.get("show_campaign_form"):
-        _render_campaign_form()
+        _render_campaign_form(config, plan_labels)
 
 
-def _render_campaign_form() -> None:
+def _render_campaign_form(config=None, plan_labels=None) -> None:
     with st.form("campaign_request_form"):
         name = st.text_input("Advertiser or creator name *")
         contact = st.text_input("Contact person *")
@@ -221,7 +239,9 @@ def _render_campaign_form() -> None:
         city = st.text_input("City or destination")
         country = st.text_input("Country")
         details = st.text_area("Description and details *")
-        plan = st.selectbox("Choose your plan", ["Free Trial - 30 Days", "Monthly Campaign - $12", "Quarterly Campaign - $20"])
+        plans = _campaign_plans(config)
+        labels = plan_labels or [x[0] for x in plans]
+        plan = st.selectbox("Choose your plan", labels)
         start = st.date_input("Requested start date")
         link = st.text_input("Website or booking link")
         submitted = st.form_submit_button("Submit for Review", type="primary")
@@ -229,12 +249,14 @@ def _render_campaign_form() -> None:
         if not name.strip() or not title.strip() or not details.strip():
             st.error("Please complete the required fields.")
             return
+        plan_map = {label: (months, price) for label, months, price in plans}
         trial = plan.startswith("Free")
-        amount = 0 if trial else (12 if "Monthly" in plan else 20)
+        months, amount = plan_map.get(plan, (0, 0))
+        end_date = (pd.to_datetime(start) + pd.DateOffset(months=int(months))).date().isoformat() if months else ""
         row = [
             f"REQ-{uuid.uuid4().hex[:10]}", _now().strftime("%Y-%m-%d %H:%M:%S"), name, contact, email,
             phone, advertiser_type, campaign_type, title, country, city, "Monthly Travel Offers",
-            plan, amount, "USD", trial, str(start), "", "Pending Payment" if not trial else "Not Required", "",
+            plan, amount, "USD", trial, str(start), end_date, "Pending Payment" if not trial else "Not Required", "",
             "Pending Review", "", "", "",
         ]
         try:

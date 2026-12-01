@@ -25,7 +25,7 @@ except ImportError:
     # in the repository; the full helper is included in the current package.
     repair_dates_from_workbook = None
 from campaign_features_v2 import render_campaign_page, render_creator_hub, render_contact_page
-from triptrend_new_features_v2 import (ensure_new_tabs, render_trip_planner, render_best_dates, render_advertiser_account_gate, render_advertiser_notice, render_targeted_widgets, render_events_explorer, render_contributor_area, render_approved_experiences, _record_like, _records, _sheet_dates)
+from triptrend_new_features_v2 import (ensure_new_tabs, render_trip_planner, render_best_dates, render_advertiser_account_gate, render_advertiser_notice, render_targeted_widgets, render_promo_codes, render_events_explorer, render_contributor_area, render_approved_experiences, _record_like, _records, _sheet_dates)
 try:
     from triptrend_new_features_v2 import render_ask_travel_expert
 except ImportError:
@@ -114,7 +114,7 @@ def _city_hub_query(city: str) -> str:
 
 def get_default_config():
     return {
-        "_settings": {"public_access": True, "default_landing_page": "🧳 Plan Your Trip", "download_code": "premium2026", "show_explore_cards": True, "show_free_campaign_cta": True, "free_campaign_pages": "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert"},
+        "_settings": {"public_access": True, "default_landing_page": "🧳 Plan Your Trip", "download_code": "premium2026", "show_explore_cards": True, "show_free_campaign_cta": True, "free_campaign_pages": "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert", "cooperation_phone": "", "cooperation_email": "", "monthly_campaign_price": 10, "quarterly_campaign_price": 20, "lifetime_listing_price": 10, "campaign_plan_1_name": "Monthly Campaign", "campaign_plan_1_months": 1, "campaign_plan_1_price": 10, "campaign_plan_2_name": "Quarterly Campaign", "campaign_plan_2_months": 3, "campaign_plan_2_price": 20, "campaign_plan_3_name": "Six-Month Campaign", "campaign_plan_3_months": 6, "campaign_plan_3_price": 35, "campaign_plan_4_name": "Annual Campaign", "campaign_plan_4_months": 12, "campaign_plan_4_price": 60},
         "_sponsors": {"General": []},
         "_stats": {"daily": {}, "total": {}},
         "_affiliate_networks": {},
@@ -684,11 +684,20 @@ def main():
     if sheets_configured() and st.session_state.get('role') == 'admin':
         ensure_new_tabs()
     config = load_config()
-    settings = config.get("_settings", {"public_access": True, "default_landing_page": "🧳 Plan Your Trip", "download_code": "premium2026", "show_visitor_counter": True, "show_explore_cards": True, "show_free_campaign_cta": True, "free_campaign_pages": "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert"})
+    settings = config.get("_settings", {"public_access": True, "default_landing_page": "🧳 Plan Your Trip", "download_code": "premium2026", "show_visitor_counter": True, "show_explore_cards": True, "show_free_campaign_cta": True, "free_campaign_pages": "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert", "cooperation_phone": "", "cooperation_email": "", "monthly_campaign_price": 10, "quarterly_campaign_price": 20, "lifetime_listing_price": 10})
     settings.setdefault("show_visitor_counter", True)
     settings.setdefault("show_explore_cards", True)
     settings.setdefault("show_free_campaign_cta", True)
     settings.setdefault("free_campaign_pages", "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert")
+    settings.setdefault("cooperation_phone", "")
+    settings.setdefault("cooperation_email", "")
+    settings.setdefault("monthly_campaign_price", 10)
+    settings.setdefault("quarterly_campaign_price", 20)
+    settings.setdefault("lifetime_listing_price", 10)
+    for i, defaults in enumerate([("Monthly Campaign", 1, 10), ("Quarterly Campaign", 3, 20), ("Six-Month Campaign", 6, 35), ("Annual Campaign", 12, 60)], 1):
+        settings.setdefault(f"campaign_plan_{i}_name", defaults[0])
+        settings.setdefault(f"campaign_plan_{i}_months", defaults[1])
+        settings.setdefault(f"campaign_plan_{i}_price", defaults[2])
     
     if 'logged_in' not in st.session_state: st.session_state.logged_in = False
     if 'admin_login_mode' not in st.session_state: st.session_state.admin_login_mode = False
@@ -758,7 +767,7 @@ def main():
     public_campaign = str(st.query_params.get("campaign", "")).strip()
     if public_campaign:
         st.title("📣 TripTrend Campaign")
-        render_campaign_page(public_campaign)
+        render_campaign_page(public_campaign, config=config)
         if st.button("Back to TripTrend"):
             st.query_params.clear(); st.rerun()
         return
@@ -773,7 +782,7 @@ def main():
         "fun_facts": "🎉 Fun Facts", "location": "📍 By Location",
         "competitor": "⚔️ Competitor Intelligence", "guide": "🧭 Traveler Guide",
         "custom_compare": "🎯 Custom Hotel Compare", "campaigns": "📣 Campaigns",
-        "creators": "🎥 Creator Hub", "contact": "✉️ Contact & Feedback", "admin": "⚙️ Admin Control Panel"
+        "creators": "🎥 Creator Hub", "promos": "🎁 Partner Promo Codes", "contact": "✉️ Contact & Feedback", "admin": "⚙️ Admin Control Panel"
     }
     
     # Hotel pages must be driven by the hotel history, not by unrelated external tabs.
@@ -789,6 +798,8 @@ def main():
         st.session_state["planner_city"] = query_city
         st.session_state["current_page"] = "🧳 Plan Your Trip"
         st.session_state["planner_details_loaded_" + city_key(query_city)] = True
+    if str(st.query_params.get("promos", "")).strip().casefold() in {"1", "true", "yes", "on"}:
+        st.session_state["current_page"] = "🎁 Partner Promo Codes"
 
     def city_cards(label: str, options, key: str):
         """Mobile-friendly city selector with clickable destination cards."""
@@ -859,7 +870,7 @@ def main():
     render_vip_banner(config)
 
     city = None
-    if selected_page not in ["🌍 Compare Destinations", "⚙️ Admin Control Panel", "🎟️ Deals & Events", "💼 Advertise", "👥 Traveler Community", "🧠 Ask a Travel Expert", "🧳 Plan Your Trip", "📅 Best Dates & Booking Advice", "⭐ Hotel of the Day", "📣 Campaigns", "🎥 Creator Hub", "✉️ Contact & Feedback"]:
+    if selected_page not in ["🌍 Compare Destinations", "⚙️ Admin Control Panel", "🎟️ Deals & Events", "💼 Advertise", "👥 Traveler Community", "🧠 Ask a Travel Expert", "🧳 Plan Your Trip", "📅 Best Dates & Booking Advice", "⭐ Hotel of the Day", "📣 Campaigns", "🎥 Creator Hub", "🎁 Partner Promo Codes", "✉️ Contact & Feedback"]:
         city = city_cards("Select City", city_options, f"page_city_{selected_page}")
         st.sidebar.subheader("📥 Data Export")
         with st.sidebar.expander("Protected Download"):
@@ -893,15 +904,17 @@ def main():
 
     elif selected_page == "🎟️ Deals & Events":
         st.title("🎟️ Deals & Events")
+        render_promo_codes(compact=True)
+        st.markdown("---")
         render_events_explorer()
         st.markdown("---")
-        render_campaign_page()
+        render_campaign_page(config=config)
 
     elif selected_page == "💼 Advertise":
         st.title("💼 Advertise on TripTrend")
-        render_advertiser_notice()
+        render_advertiser_notice(config)
         if render_advertiser_account_gate():
-            render_campaign_page()
+            render_campaign_page(config=config)
 
     elif selected_page == "👥 Traveler Community":
         st.title("👥 Traveler Community")
@@ -927,10 +940,15 @@ def main():
         render_ask_travel_expert()
 
     elif selected_page == "📣 Campaigns":
-        render_campaign_page()
+        render_campaign_page(config=config)
 
     elif selected_page == "🎥 Creator Hub":
         render_creator_hub()
+
+    elif selected_page == "🎁 Partner Promo Codes":
+        st.title("🎁 Partner Promo Codes")
+        st.caption("Discount codes from active TripTrend partners across hotels, flights, transport, tours, SIM cards and more.")
+        render_promo_codes()
 
     elif selected_page == "✉️ Contact & Feedback":
         render_contact_page()
@@ -1041,6 +1059,19 @@ def main():
             selected_cta_pages = st.multiselect("Pages that show the free-campaign button", cta_page_options, default=[x for x in cta_page_options if any(x.casefold() in y.casefold() for y in configured_cta)])
             settings["free_campaign_pages"] = ",".join(selected_cta_pages)
             settings["download_code"] = st.text_input("Download Password", value=settings.get("download_code", "premium2026"))
+            st.markdown("#### Cooperation & campaign contact")
+            settings["cooperation_phone"] = st.text_input("Cooperation phone / WhatsApp", value=str(settings.get("cooperation_phone", "")))
+            settings["cooperation_email"] = st.text_input("Cooperation email", value=str(settings.get("cooperation_email", "")))
+            p1, p2, p3 = st.columns(3)
+            settings["monthly_campaign_price"] = p1.number_input("Monthly campaign ($)", min_value=0, value=int(settings.get("monthly_campaign_price", 10)), step=1)
+            settings["quarterly_campaign_price"] = p2.number_input("Quarterly campaign ($)", min_value=0, value=int(settings.get("quarterly_campaign_price", 20)), step=1)
+            settings["lifetime_listing_price"] = p3.number_input("Lifetime directory listing ($)", min_value=0, value=int(settings.get("lifetime_listing_price", 10)), step=1)
+            st.markdown("#### Flexible campaign plans (blank name = hidden plan)")
+            for i in range(1, 5):
+                a, b, c = st.columns([2, 1, 1])
+                settings[f"campaign_plan_{i}_name"] = a.text_input(f"Plan {i} name", value=str(settings.get(f"campaign_plan_{i}_name", "")))
+                settings[f"campaign_plan_{i}_months"] = b.number_input(f"Months {i}", min_value=0, value=int(settings.get(f"campaign_plan_{i}_months", 0)), step=1)
+                settings[f"campaign_plan_{i}_price"] = c.number_input(f"Price $ {i}", min_value=0, value=int(settings.get(f"campaign_plan_{i}_price", 0)), step=1)
             landing_options = list(page_map.values())
             configured_landing = settings.get("default_landing_page", landing_options[0])
             if configured_landing not in landing_options:
@@ -1051,7 +1082,8 @@ def main():
                 save_config(config)
                 if sheets_configured():
                     try:
-                        append_rows("Settings", [["show_visitor_counter", str(bool(settings["show_visitor_counter"]))], ["show_explore_cards", str(bool(settings["show_explore_cards"]))], ["show_free_campaign_cta", str(bool(settings["show_free_campaign_cta"]))], ["free_campaign_pages", settings["free_campaign_pages"]]], headers=["Setting_Key", "Setting_Value"])
+                        flexible_rows = [[f"campaign_plan_{i}_{field}", settings[f"campaign_plan_{i}_{field}"]] for i in range(1, 5) for field in ("name", "months", "price")]
+                        append_rows("Settings", [["show_visitor_counter", str(bool(settings["show_visitor_counter"]))], ["show_explore_cards", str(bool(settings["show_explore_cards"]))], ["show_free_campaign_cta", str(bool(settings["show_free_campaign_cta"]))], ["free_campaign_pages", settings["free_campaign_pages"]], ["cooperation_phone", settings["cooperation_phone"]], ["cooperation_email", settings["cooperation_email"]], ["monthly_campaign_price", settings["monthly_campaign_price"]], ["quarterly_campaign_price", settings["quarterly_campaign_price"]], ["lifetime_listing_price", settings["lifetime_listing_price"]]] + flexible_rows, headers=["Setting_Key", "Setting_Value"])
                     except Exception as exc:
                         st.warning(f"Local setting saved, but Google Sheets setting could not be updated: {exc}")
                 st.success("Updated!")
