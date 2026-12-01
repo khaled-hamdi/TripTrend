@@ -573,7 +573,10 @@ def render_free_campaign_cta(current_page: str, settings):
         c1.markdown("**🎁 Have a travel offer or tourism campaign?**")
         c1.caption("Submit your campaign for a free 30-day trial. Content is reviewed before publication.")
         if c2.button("Add it free", type="primary", use_container_width=True, key=f"free_campaign_cta_{hash(current_page)}"):
-            st.session_state.current_page = "💼 Advertise"
+            # Defer navigation until before the sidebar radio is created on the
+            # next rerun; changing only current_page leaves the radio on the
+            # previous page and makes the button appear to do nothing.
+            st.session_state.pending_page = "💼 Advertise"
             st.rerun()
 
 def generate_fun_facts(df, col_map, city, lang="English"):
