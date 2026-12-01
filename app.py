@@ -25,7 +25,7 @@ except ImportError:
     # in the repository; the full helper is included in the current package.
     repair_dates_from_workbook = None
 from campaign_features_v2 import render_campaign_page, render_creator_hub, render_contact_page
-from triptrend_new_features_v2 import (ensure_new_tabs, render_trip_planner, render_best_dates, render_advertiser_account_gate, render_advertiser_notice, render_targeted_widgets, render_promo_codes, render_events_explorer, render_contributor_area, render_approved_experiences, _record_like, _records, _sheet_dates)
+from triptrend_new_features_v2 import (ensure_new_tabs, render_trip_planner, render_best_dates, render_advertiser_account_gate, render_advertiser_notice, render_targeted_widgets, render_promo_codes, render_partner_directory, render_events_explorer, render_contributor_area, render_approved_experiences, _record_like, _records, _sheet_dates)
 try:
     from triptrend_new_features_v2 import render_ask_travel_expert
 except ImportError:
@@ -540,11 +540,11 @@ def render_explore_cards(page_map, settings):
         return
     cards = [
         ("🧳 Plan Your Trip", "Hotels, costs, weather, events and trip advice."),
-        ("🧠 Ask a Travel Expert", "Ask a question and get a reviewed answer."),
+        ("🗂️ Travel Partners Directory", "Browse companies, creators and travel services with lifetime listings."),
         ("🎟️ Deals & Events", "Discover current offers and upcoming events."),
         ("📅 Best Dates & Booking Advice", "Find better dates and booking patterns."),
         ("👥 Traveler Community", "Read real experiences and contribute."),
-        ("💼 Advertise", "Promote a travel offer or campaign."),
+        ("📊 Professional Tools", "Market intelligence, hotel deals radar and hotel comparison in one place."),
     ]
     st.markdown("### Explore TripTrend")
     st.caption("Choose what you want to do — the full navigation remains available in the menu.")
@@ -774,15 +774,12 @@ def main():
 
     page_map = {
         "planner": "🧳 Plan Your Trip", "best_dates": "📅 Best Dates & Booking Advice",
-        "deals_events": "🎟️ Deals & Events",
-        "advertise": "💼 Advertise", "community": "👥 Traveler Community", "experts": "🧠 Ask a Travel Expert",
-        "comparison": "🌍 Compare Destinations", "dashboard": "📊 Dashboard",
-        "hot_deal": "⭐ Hotel of the Day", "trends": "📈 Market Intelligence",
-        "rankings": "🏆 Rankings", "tracker": "🔥 Hotel Radar",
-        "fun_facts": "🎉 Fun Facts", "location": "📍 By Location",
-        "competitor": "⚔️ Competitor Intelligence", "guide": "🧭 Traveler Guide",
-        "custom_compare": "🎯 Custom Hotel Compare", "campaigns": "📣 Campaigns",
-        "creators": "🎥 Creator Hub", "promos": "🎁 Partner Promo Codes", "contact": "✉️ Contact & Feedback", "admin": "⚙️ Admin Control Panel"
+        "deals_events": "🎟️ Deals & Events", "directory": "🗂️ Travel Partners Directory",
+        "advertise": "💼 Advertise", "community": "👥 Traveler Community",
+        "comparison": "🌍 Compare Destinations", "professional": "📊 Professional Tools",
+        "guide": "🧭 Traveler Guide", "campaigns": "📣 Campaigns",
+        "creators": "🎥 Creator Hub", "promos": "🎁 Partner Promo Codes",
+        "contact": "✉️ Contact & Feedback", "admin": "⚙️ Admin Control Panel"
     }
     
     # Hotel pages must be driven by the hotel history, not by unrelated external tabs.
@@ -870,7 +867,7 @@ def main():
     render_vip_banner(config)
 
     city = None
-    if selected_page not in ["🌍 Compare Destinations", "⚙️ Admin Control Panel", "🎟️ Deals & Events", "💼 Advertise", "👥 Traveler Community", "🧠 Ask a Travel Expert", "🧳 Plan Your Trip", "📅 Best Dates & Booking Advice", "⭐ Hotel of the Day", "📣 Campaigns", "🎥 Creator Hub", "🎁 Partner Promo Codes", "✉️ Contact & Feedback"]:
+    if selected_page not in ["🌍 Compare Destinations", "⚙️ Admin Control Panel", "🎟️ Deals & Events", "🗂️ Travel Partners Directory", "📊 Professional Tools", "💼 Advertise", "👥 Traveler Community", "🧳 Plan Your Trip", "📅 Best Dates & Booking Advice", "📣 Campaigns", "🎥 Creator Hub", "🎁 Partner Promo Codes", "✉️ Contact & Feedback"]:
         city = city_cards("Select City", city_options, f"page_city_{selected_page}")
         st.sidebar.subheader("📥 Data Export")
         with st.sidebar.expander("Protected Download"):
@@ -897,6 +894,43 @@ def main():
                 st.session_state.pop("planner_city", None)
                 st.rerun()
         render_trip_planner(planner_city, load_data, data_mode, config)
+
+    elif selected_page == "🗂️ Travel Partners Directory":
+        render_partner_directory(config)
+
+    elif selected_page == "📊 Professional Tools":
+        st.title("📊 Professional Intelligence Tools")
+        st.caption("Advanced hotel analysis in one place — simplified for travelers and useful for business users.")
+        professional_city = city_cards("Destination", city_options, "professional_city")
+        professional_df, professional_map, professional_err = load_data(professional_city, data_mode)
+        if professional_err:
+            st.warning(professional_err)
+        elif professional_df is not None and not professional_df.empty:
+            tab_market, tab_deals, tab_compare = st.tabs(["📊 Market Intelligence & Rankings", "🔥 Hotel Deals & Radar", "⚔️ Hotel Comparison"])
+            with tab_market:
+                st.subheader(f"{professional_city} Market Intelligence Dashboard")
+                a, b, c = st.columns(3)
+                a.metric("Hotels", int(professional_df[professional_map['Hotel']].nunique()))
+                b.metric("Average price", f"${pd.to_numeric(professional_df['Best_Price'], errors='coerce').mean():.0f}")
+                c.metric("Top rating", f"{pd.to_numeric(professional_df['Rate_Val'], errors='coerce').max():.1f}")
+                ranking = professional_df.groupby(professional_map['Hotel'], dropna=False).agg(
+                    Hotels=(professional_map['Hotel'], 'size'),
+                    Average_Price=('Best_Price', 'mean'),
+                    Rating=('Rate_Val', 'max')
+                ).sort_values(['Rating', 'Average_Price'], ascending=[False, True]).head(20).reset_index()
+                st.dataframe(ranking, hide_index=True, use_container_width=True)
+            with tab_deals:
+                st.subheader("Hotel Deals & Radar")
+                deals = professional_df.copy()
+                deals['Best_Price'] = pd.to_numeric(deals['Best_Price'], errors='coerce')
+                deals = deals.sort_values('Best_Price').head(25)
+                st.dataframe(deals[[professional_map['Hotel'], 'Best_Price', 'Rate_Val']].rename(columns={professional_map['Hotel']: 'Hotel', 'Rate_Val': 'Rating'}), hide_index=True, use_container_width=True)
+            with tab_compare:
+                st.subheader("Hotel Comparison")
+                hotel_names = list(dict.fromkeys(professional_df[professional_map['Hotel']].astype(str).tolist()))
+                selected_hotels = st.multiselect("Choose hotels to compare", hotel_names, default=hotel_names[:2], max_selections=5)
+                compared = professional_df[professional_df[professional_map['Hotel']].astype(str).isin(selected_hotels)]
+                st.dataframe(compared, hide_index=True, use_container_width=True)
 
     elif selected_page == "📅 Best Dates & Booking Advice":
         dates_city = city_cards("Destination", city_options, "dates_city")
@@ -947,7 +981,7 @@ def main():
 
     elif selected_page == "🎁 Partner Promo Codes":
         st.title("🎁 Partner Promo Codes")
-        st.caption("Discount codes from active TripTrend partners across hotels, flights, transport, tours, SIM cards and more.")
+        st.caption("Discount codes from active TripTrend partners across hotels, transport, tours, SIM cards and more.")
         render_promo_codes()
 
     elif selected_page == "✉️ Contact & Feedback":

@@ -207,23 +207,6 @@ def external_currency() -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["Currency","Dollar","Source_Tab"])
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def external_flights() -> pd.DataFrame:
-    for tab in ["Flights", "Flight_Master"] + _tabs(["FLIGHT__"]):
-        df = _frame(tab)
-        if not df.empty and len(df.columns) >= 3:
-            # Prefer the supplied Flight_Master names while exposing stable aliases for analytics.
-            price = _col(df, ["Price (USD)", "Price", "Fare"])
-            origin = _col(df, ["From city", "Origin", "From airport"])
-            destination = _col(df, ["To city", "Destination", "To airport"])
-            if price:
-                df["Price"] = pd.to_numeric(df[price], errors="coerce")
-            if origin: df["Origin"] = df[origin]
-            if destination: df["Destination"] = df[destination]
-            return df
-    return pd.DataFrame()
-
-
 def external_cities() -> list[str]:
     values = []
     for frame in [external_events(), city_prices(), external_weather()]:

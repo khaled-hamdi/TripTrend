@@ -204,6 +204,33 @@ def render_content_admin():
                     st.success("Partner/widget added. It will appear in the selected context.")
         widgets = _records("Affiliate_Widgets")
         if not widgets.empty: st.dataframe(widgets.tail(20), hide_index=True, use_container_width=True)
+        st.markdown("#### 🗂️ Permanent directory listing")
+        with st.form("admin_add_directory_listing"):
+            d1, d2 = st.columns(2)
+            d_name = d1.text_input("Business / creator name *")
+            d_type = d2.selectbox("Partner type", ["Company", "Blogger", "Tour Guide", "Driver", "Restaurant", "Service", "Other"])
+            d_category = d1.text_input("Category", value="Travel service")
+            d_city = d2.text_input("City (blank = all cities)")
+            d_short = d1.text_input("Short description")
+            d_full = d2.text_area("Full description")
+            d_phone = d1.text_input("Phone / WhatsApp")
+            d_email = d2.text_input("Email")
+            d_url = d1.text_input("Website URL")
+            d_social = d2.text_input("Social link")
+            d_offer = d1.text_input("Offer type", value="Permanent directory listing")
+            d_promo = d2.text_input("Promo code (optional)")
+            d_promo_text = d1.text_input("Promo text (optional)")
+            d_price = d2.number_input("Listing price", min_value=0.0, value=10.0, step=1.0)
+            d_featured = st.checkbox("Featured listing")
+            d_ok = st.form_submit_button("Add lifetime directory listing", type="primary")
+        if d_ok:
+            if not d_name.strip():
+                st.error("Business / creator name is required.")
+            else:
+                now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                _append("Travel_Partners", [f"PART-{uuid.uuid4().hex[:8]}", d_name.strip(), d_type, d_category.strip(), d_city.strip(), "", d_short.strip(), d_full.strip(), d_phone.strip(), d_phone.strip(), d_email.strip(), d_url.strip(), d_social.strip(), "", "", "", d_offer.strip(), "", d_promo.strip(), d_promo_text.strip(), "", d_price, "Paid", "Active", "TRUE" if d_featured else "FALSE", now, now])
+                st.cache_data.clear()
+                st.success("Permanent directory listing added and published.")
     with tabs[3]:
         contributors = _records("Contributors")
         if contributors.empty: st.info("No contributors yet.")

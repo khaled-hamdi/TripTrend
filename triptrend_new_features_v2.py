@@ -20,6 +20,7 @@ NEW_TAB_HEADERS = {
     "Contributor_Points_Log": ["Point_ID", "Contributor_ID", "Activity_Type", "Reference_ID", "Points", "Status", "Reason", "Created_At", "Approved_By"],
     "Reward_Tiers": ["Tier_ID", "Tier_Name", "Min_Points", "Reward_Type", "Reward_Description", "Active", "Requires_Approval"],
     "Affiliate_Widgets": ["Widget_ID", "Partner_Name", "Category", "City", "Target_Pages", "Placement", "Widget_Type", "Widget_Code", "Affiliate_URL", "Description", "Priority", "Start_Date", "End_Date", "Status", "Promo_Code", "Promo_Text", "Promo_Expires", "Promo_Terms"],
+    "Travel_Partners": ["Partner_ID", "Partner_Name", "Partner_Type", "Category", "City", "Country", "Short_Description", "Full_Description", "Phone", "WhatsApp", "Email", "Website_URL", "Facebook_URL", "Instagram_URL", "YouTube_URL", "TikTok_URL", "Offer_Type", "Campaign_Title", "Promo_Code", "Promo_Text", "Promo_Expires", "Listing_Price", "Payment_Status", "Status", "Featured", "Created_At", "Updated_At"],
     "Expert_Questions": ["Question_ID", "Name", "Contact", "City", "Category", "Travel_Date", "Question", "Created_At", "Status", "Priority", "Assigned_To", "Published", "Likes", "Answer_ID"],
     "Expert_Answers": ["Answer_ID", "Question_ID", "Contributor_ID", "Contributor_Name", "Answer", "Data_Summary", "Expert_Notes", "Created_At", "Status", "Helpful_Count", "Report_Count", "Approved_By", "Published"],
     "Data_Requests": ["Request_ID", "Question_ID", "City", "Category", "Description", "Request_Count", "Priority", "Status", "Admin_Notes", "Created_At"],
@@ -153,11 +154,7 @@ def render_targeted_widgets(page_name: str, city: str = "", limit: int = 6, cate
         widgets = widgets[target.str.contains(page_name.casefold(), na=False) | target.str.contains("all", na=False)]
     if widgets.empty:
         return
-    if category.casefold() == "flights":
-        st.subheader("✈️ Live flight search")
-        st.caption("Flight prices and availability are provided live by the selected travel partner.")
-    else:
-        st.subheader("Useful for this trip" if page_name == "Plan Your Trip" else "Featured partners")
+    st.subheader("Useful for this trip" if page_name == "Plan Your Trip" else "Featured partners")
     for i, (_, row) in enumerate(widgets.sort_values("Priority", ascending=True).head(limit).iterrows()):
         _render_widget(row, f"targeted_{city_key(page_name)}_{i}")
 
@@ -199,6 +196,70 @@ def render_promo_codes(city: str = "", limit: int = 12, compact: bool = False):
                 url = str(row.get("Affiliate_URL", "")).strip()
                 if url.startswith("http"):
                     st.link_button("Use offer", url, use_container_width=True, key=f"promo_link_{i}_{city_key(str(row.get('Partner_Name', 'partner')))}")
+
+
+def render_partner_directory(config=None):
+    """Public, filterable directory for companies, creators and travel services."""
+    records = _records("Travel_Partners")
+    if records.empty:
+        records = _records("Affiliate_Widgets")
+    # Normalize the permanent-directory schema and the legacy widget schema.
+    if "Short_Description" in records.columns and "Description" not in records.columns:
+        records["Description"] = records["Full_Description"].where(records["Full_Description"].astype(str).str.strip().ne(""), records["Short_Description"])
+    if "Website_URL" in records.columns and "Affiliate_URL" not in records.columns:
+        records["Affiliate_URL"] = records["Website_URL"]
+    settings = (config or {}).get("_settings", {})
+    lifetime_price = settings.get("lifetime_listing_price", 10)
+    st.title("🗂️ Travel Partners Directory")
+    st.caption("A public index of travel companies, creators and useful services. Select a card to reveal its details below.")
+    st.info(f"Lifetime directory listing: **${lifetime_price}** · Contact the TripTrend team for cooperation or publication.")
+    if records.empty:
+        st.warning("No partner profiles have been published yet.")
+        return
+    status = records.get("Status", pd.Series("Active", index=records.index)).astype(str).str.casefold()
+    records = records[status.isin(["active", "approved", "featured"])].copy()
+    records = records[records.get("Partner_Name", pd.Series("", index=records.index)).astype(str).str.strip().ne("")]
+    cities = sorted([x for x in records.get("City", pd.Series(dtype=str)).astype(str).unique() if x.strip()])
+    categories = sorted([x for x in records.get("Category", pd.Series(dtype=str)).astype(str).unique() if x.strip()])
+    partner_types = sorted([x for x in records.get("Partner_Type", pd.Series(dtype=str)).astype(str).unique() if x.strip()])
+    offer_types = sorted([x for x in records.get("Offer_Type", pd.Series(dtype=str)).astype(str).unique() if x.strip()])
+    c1, c2, c3, c4, c5 = st.columns(5)
+    city_filter = c1.selectbox("City", ["All"] + cities, key="directory_city_filter")
+    category_filter = c2.selectbox("Activity", ["All"] + categories, key="directory_category_filter")
+    type_filter = c3.selectbox("Partner type", ["All"] + partner_types, key="directory_type_filter")
+    offer_filter = c4.selectbox("Offer type", ["All"] + offer_types, key="directory_offer_filter")
+    query = c5.text_input("Search", key="directory_search")
+    shown = records.copy()
+    if city_filter != "All" and "City" in shown.columns:
+        shown = shown[shown["City"].astype(str).map(city_key).eq(city_key(city_filter))]
+    if category_filter != "All" and "Category" in shown.columns:
+        shown = shown[shown["Category"].astype(str).eq(category_filter)]
+    if type_filter != "All" and "Partner_Type" in shown.columns:
+        shown = shown[shown["Partner_Type"].astype(str).eq(type_filter)]
+    if offer_filter != "All" and "Offer_Type" in shown.columns:
+        shown = shown[shown["Offer_Type"].astype(str).eq(offer_filter)]
+    if query.strip():
+        mask = shown.astype(str).apply(lambda col: col.str.contains(query.strip(), case=False, na=False)).any(axis=1)
+        shown = shown[mask]
+    if shown.empty:
+        st.info("No matching partner profiles were found.")
+        return
+    for i, (_, row) in enumerate(shown.head(60).iterrows()):
+        name = str(row.get("Partner_Name", "Travel Partner"))
+        city = str(row.get("City", "All destinations")) or "All destinations"
+        category = str(row.get("Category", "Travel service"))
+        title = f"{name} · {city} · {category}"
+        with st.expander(title):
+            st.write(str(row.get("Description", "")))
+            details = []
+            for label, field in [("Promo code", "Promo_Code"), ("Offer", "Promo_Text"), ("Expiry", "Promo_Expires"), ("Terms", "Promo_Terms")]:
+                value = str(row.get(field, "") or "").strip()
+                if value: details.append({"Detail": label, "Information": value})
+            if details:
+                st.dataframe(pd.DataFrame(details), hide_index=True, use_container_width=True)
+            url = str(row.get("Affiliate_URL", "") or "").strip()
+            if url.startswith("http"):
+                st.link_button("Visit partner", url, key=f"directory_partner_{i}_{city_key(name)}")
 
 
 def _event_date_series(events):
@@ -389,7 +450,7 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
     visit_date = st.date_input("📅 Visit / arrival date", value=datetime.now().date(), key=f"visit_date_{city}")
     details_key = f"planner_details_loaded_{city_key(city)}"
     if not st.session_state.get(details_key, False):
-        st.info("Choose a destination and load the full intelligence only when you need hotel prices, weather, events, flights, costs, and traveler content.")
+        st.info("Choose a destination and load the full intelligence only when you need hotel prices, weather, events, costs, and traveler content.")
         if st.button("⚡ Load full trip intelligence", type="primary", use_container_width=True, key=f"load_trip_details_{city_key(city)}"):
             st.session_state[details_key] = True
             st.rerun()
