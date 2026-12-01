@@ -799,7 +799,8 @@ def render_advertiser_notice(config=None):
     monthly = settings.get("monthly_campaign_price", 10)
     quarterly = settings.get("quarterly_campaign_price", 20)
     lifetime = settings.get("lifetime_listing_price", 10)
-    paypal_email = str(settings.get("paypal_email") or "marketandsellbuy@gmail.com").strip()
+    configured_paypal = str(settings.get("paypal_email") or "").strip()
+    paypal_email = configured_paypal if configured_paypal and "replace-with" not in configured_paypal.casefold() else "marketandsellbuy@gmail.com"
     phone = str(settings.get("cooperation_phone", "")).strip()
     email = str(settings.get("cooperation_email", "")).strip()
     st.info(f"Campaign pricing: **${monthly} for one month** or **${quarterly} for three months**. Every approved new campaign receives a **30-day free trial**. A lifetime directory listing is **${lifetime}**. Payment method: **PayPal — {paypal_email}**. Contact us for cooperation, partnerships, or a custom campaign.")
