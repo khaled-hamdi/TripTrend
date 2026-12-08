@@ -822,7 +822,7 @@ def main():
     city_options = price_history_city_names()
     if not city_options:
         city_options = list(CITIES_DATA.keys())
-    # Shareable links: ?city=Dubai (City Hub), ?directory=1, ?collab=1, ?flights=1, ?ads=1, ?promos=1
+    # Shareable links: ?city=Dubai (City Hub), ?directory=1, ?collab=1, ?flights=1, ?ads=1, 
     query_city = _query_city_match(st.query_params.get("city", ""), city_options)
     if query_city and not st.session_state.get("query_city_applied"):
         st.session_state["query_city_applied"] = query_city
