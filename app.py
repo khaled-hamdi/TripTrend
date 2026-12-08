@@ -1076,7 +1076,7 @@ def main():
             c3.metric("🏆 Top Booking Site", stats_df['Best Site'].mode()[0])
             
             st.markdown("---")
-            st.subheader("🔥 Top 3 Hotels per City")
+            st.subheader("🔥 Top Hotels per City")
             for c in stats_df['City'].unique():
                 city_name = c.split(" ")[1]
                 c_df, c_map, _ = load_data(city_name, data_mode)
