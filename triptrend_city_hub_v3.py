@@ -2,6 +2,8 @@
 'Partner with us' page and the admin preview/data tools."""
 from __future__ import annotations
 
+MODULE_VERSION = "5.1"
+
 import html
 import json
 import os
@@ -138,12 +140,14 @@ def render_split_banner(settings, page: str = ""):
 
 # ---------------- home hero ----------------
 def render_home_hero(city_options, settings, emoji_for=lambda c: "📍"):
-    weekends = ins.upcoming_weekends(1)
     summaries = ds.city_summaries()
+    weekends = ins.upcoming_weekends(8)
+    labels = [w["label"] for w in weekends]
     st.markdown(f"""<div class='tt-hero'><h1>{esc(tx('hero_title'))}</h1><p>{esc(tx('hero_sub'))}</p>
-<span class='tt-chip'>📅 {esc(weekends[0]['label'])}</span><span class='tt-chip'>🏨 Hotels</span>
-<span class='tt-chip'>✈️ Flights</span><span class='tt-chip'>🌦️ Weather</span><span class='tt-chip'>🎟️ Events</span></div>""",
+<span class='tt-chip'>🏨 Hotels</span><span class='tt-chip'>✈️ Flights</span><span class='tt-chip'>🌦️ Weather</span><span class='tt-chip'>🎟️ Events</span></div>""",
                 unsafe_allow_html=True)
+    pick = st.selectbox("📅 اختار الويكند · Pick your weekend", labels, key="weekend_label")
+    st.session_state["sel_weekend"] = weekends[labels.index(pick)]
     st.markdown(f"#### {tx('pick')}")
     cols = st.columns(4)
     for i, city in enumerate(city_options):
@@ -156,27 +160,50 @@ def render_home_hero(city_options, settings, emoji_for=lambda c: "📍"):
             st.rerun()
 
 
+def render_share(url: str, label: str = "🔗 Share", text: str = "TripTrend"):
+    """One 'Share' button instead of a raw link: copy box + WhatsApp / Telegram / Facebook."""
+    from urllib.parse import quote_plus
+    box = st.popover(label) if hasattr(st, "popover") else st.expander(label)
+    with box:
+        st.caption("Copy the link:")
+        st.code(url, language=None)
+        k = abs(hash(url)) % 10**8
+        c1, c2, c3 = st.columns(3)
+        c1.link_button("WhatsApp", f"https://wa.me/?text={quote_plus(text + ' ' + url)}", key=f"shr_wa_{k}")
+        c2.link_button("Telegram", f"https://t.me/share/url?url={quote_plus(url)}&text={quote_plus(text)}", key=f"shr_tg_{k}")
+        c3.link_button("Facebook", f"https://www.facebook.com/sharer/sharer.php?u={quote_plus(url)}", key=f"shr_fb_{k}")
+
+
 def render_share_box(city: str, settings):
     base = site_url(settings)
-    st.caption("🔗 رابط المدينة للمشاركة / Share this destination")
-    st.code(f"{base}/?city={city.replace(' ', '%20')}", language=None)
+    render_share(f"{base}/?city={city.replace(' ', '%20')}", f"🔗 Share {city}", f"Weekend hotels in {city} on TripTrend")
 
 
 # ---------------- City Hub sections ----------------
 def render_freshness(df: pd.DataFrame):
+    """Visitors only get the plain 'snapshot' note. The extraction date lives in Admin -> Data."""
     f = ins.data_freshness(df)
-    if f["last_import"]:
-        msg = f"🕒 Prices captured on **{f['last_import']:%d %b %Y}**" + (f" ({f['days_old']} days ago)" if f["days_old"] else "")
-        (st.warning if (f["days_old"] or 0) > 14 else st.caption)(msg + ". Prices are snapshots, not live quotes.")
+    old = (f["days_old"] or 0) > 45
+    st.caption("Prices are snapshots, not live quotes." + (" Some of this data is older — check the price on the booking site." if old else ""))
 
 
 def render_weekend_picker(city: str, df: pd.DataFrame):
-    weekends = ins.data_weekends(df, 8)
-    if not weekends:
-        return None
-    labels = ["All weekends"] + [f"{w['label']}  ({w['rows']:,} prices)" for w in weekends]
-    pick = st.selectbox("📅 Weekend", labels, index=1 if len(labels) > 1 else 0, key=f"weekend_pick_{city}")
-    return None if pick == labels[0] else weekends[labels.index(pick) - 1]
+    """One control for the whole hub. Returns (calendar_weekend, price_weekend):
+    calendar_weekend drives weather and events; price_weekend is the closest weekend that has prices."""
+    weekends = ins.upcoming_weekends(8)
+    labels = [w["label"] for w in weekends]
+    pick = st.selectbox("📅 Choose your weekend", labels, key="weekend_label")
+    cal = weekends[labels.index(pick)]
+    st.session_state["sel_weekend"] = cal
+    have = ins.data_weekends(df, 40) if not df.empty else []
+    if not have:
+        return cal, None
+    exact = next((w for w in have if w["thu"] == cal["thu"]), None)
+    if exact:
+        return cal, exact
+    nearest = min(have, key=lambda w: abs((w["thu"] - cal["thu"]).days))
+    st.info(f"No prices were captured for **{cal['label']}** yet — showing the closest weekend with prices: **{nearest['label']}**.")
+    return cal, nearest
 
 
 def weekend_weather(city: str, weekend: dict | None, weather: pd.DataFrame) -> list[dict]:
@@ -270,7 +297,7 @@ def render_best_days_block(city: str, df_all: pd.DataFrame):
 
 def render_weather_events(city: str, weekend: dict | None, events: pd.DataFrame, weather: pd.DataFrame):
     ww = weekend_weather(city, weekend, weather)
-    st.markdown("### 🌦️ Weather & 🎟️ Events this weekend")
+    st.markdown("### 🌦️ Weather & 🎟️ Events")
     if ww:
         cols = st.columns(len(ww))
         for c, w in zip(cols, ww):
@@ -281,38 +308,22 @@ def render_weather_events(city: str, weekend: dict | None, events: pd.DataFrame,
         st.caption("No events listed for this city yet.")
         return
     ev = events.copy()
-    ev["_d"] = ins._dates(ev.get("Date", ev.get("Event_Date")).astype(object))   # handles Sheets serial numbers
+    src = ev["Date"] if "Date" in ev.columns else ev.get("Event_Date", pd.Series("", index=ev.index))
+    ev["_d"], ev["_weekly"] = ins.event_dates(src.astype(object))
+    today = pd.Timestamp.now().normalize()
+    ev = ev[ev["_d"].notna() & (ev["_d"] >= today)]          # never show past events
+    if ev.empty:
+        st.caption("No upcoming events listed for this city.")
+        return
+    ev["When"] = ev.apply(lambda r: ("Every " + r["_d"].day_name()) if r["_weekly"] else f"{r['_d']:%a %d %b}", axis=1)
+    cols = [c for c in ["Event_Name", "When", "Time", "Cost", "City_or_Venue"] if c in ev.columns]
     if weekend:
         mask = (ev["_d"] >= pd.Timestamp(weekend["thu"])) & (ev["_d"] <= pd.Timestamp(weekend["sat"]))
-        this = ev[mask]
-    else:
-        this = ev.iloc[0:0]
-    cols = [c for c in ["Event_Name", "Date", "Time", "Cost", "City_or_Venue"] if c in ev.columns]
-    if not this.empty:
-        st.markdown("**On this weekend**")
-        st.dataframe(this[cols].head(15), hide_index=True, use_container_width=True)
-    upcoming = ev[ev["_d"] >= pd.Timestamp.now().normalize()] if ev["_d"].notna().any() else ev
-    st.markdown("**Upcoming events**")
-    st.dataframe(upcoming.sort_values("_d")[cols].head(15) if not upcoming.empty else ev[cols].head(15),
-                 hide_index=True, use_container_width=True)
-
-
-# ---------------- Flights page ----------------
-def render_flights_page(city_options, render_widgets):
-    st.title("✈️ Flights")
-    st.write("طيران + فنادق في رحلة واحدة. بحث مباشر من شركائنا — الأسعار والتوافر عندهم.")
-    if not render_widgets("Flights", "", limit=3, category="Flights", ignore_pages=True):
-        st.info("No flight widget is active. Admin → Preview shows why (e.g. an expired widget).")
-    st.markdown("#### Flying to…")
-    city = st.selectbox("Destination", ["—"] + list(city_options), key="flights_city")
-    if city != "—":
-        st.session_state["hub_city"] = city
-        if st.button(f"🏨 See {city} weekend hotels", key="flights_to_hub"):
-            st.session_state["pending_page"] = "🧳 Plan Your Trip"
-            st.session_state["planner_city"] = city
-            st.query_params["city"] = city
-            st.rerun()
-    render_widgets("Flights", city if city != "—" else "", limit=4, exclude_category="Flights")
+        if mask.any():
+            st.markdown(f"**On {weekend['label']}**")
+            st.dataframe(ev[mask].sort_values("_d")[cols].head(15), hide_index=True, use_container_width=True)
+    st.markdown("**Coming up**")
+    st.dataframe(ev.sort_values("_d")[cols].head(15), hide_index=True, use_container_width=True)
 
 
 # ---------------- Partner with us ----------------
@@ -361,13 +372,13 @@ def render_collab_page(config: dict, settings: dict, city_options):
     phone, email = str(settings.get("cooperation_phone", "")).strip(), str(settings.get("cooperation_email", "")).strip()
     digits = "".join(ch for ch in phone if ch.isdigit())
     if digits or email:
-        st.caption("Or contact us directly:")
+        st.caption("Or contact us directly (the phone number is WhatsApp only — no calls):")
         c1, c2 = st.columns(2)
         if digits:
-            c1.link_button("WhatsApp", f"https://wa.me/{digits}")
+            c1.link_button("WhatsApp only", f"https://wa.me/{digits}")
         if email:
             c2.link_button("Email", f"mailto:{email}")
-    st.code(f"{site_url(settings)}/?collab=1", language=None)
+    render_share(f"{site_url(settings)}/?collab=1", "🔗 Share this page", "Partner with TripTrend")
 
 
 # ---------------- admin: preview + data ----------------
@@ -394,7 +405,9 @@ def trigger_snapshot_workflow() -> tuple[bool, str]:
 
 
 def render_admin_data_tab(settings, read_price_rows):
-    st.subheader("🗄️ Data snapshot")
+    st.subheader("🗄️ Step 2 — Publish the prices to the site")
+    st.caption("Step 1 (above, 'Daily import') saves your Excel into Google Sheets. Visitors do NOT read the Sheet — they read fast files built from it. "
+               "Run this step after every import. / الخطوة 1 بترفع الإكسيل للشيت، والخطوة 2 بتحوّله لملفات سريعة للزوار.")
     m = ds.snapshot_manifest()
     if not m:
         st.warning("No snapshot in ./data yet — the app is reading Price_History from Google Sheets (slow). Build one below.")
@@ -424,20 +437,41 @@ def render_admin_data_tab(settings, read_price_rows):
 
 
 def render_admin_preview(config, settings, city_options, render_widgets, widgets_df):
-    st.subheader("👀 Preview & diagnostics")
-    st.markdown("**Share links**")
+    st.subheader("👀 Preview & tools")
     base = site_url(settings)
     links = [("Home", f"{base}/"), ("Directory (free)", f"{base}/?directory=1"), ("Partner with us", f"{base}/?collab=1"),
-             ("Flights", f"{base}/?flights=1"), ("Student Hub", f"{base}/?student=1"), ("Student Community", f"{base}/?student=community"), ("Advertise", f"{base}/?ads=1")] + [(c, f"{base}/?city={c.replace(' ', '%20')}") for c in city_options]
+             ("Student Hub", f"{base}/?student=1"), ("Student Community", f"{base}/?student=community"),
+             ("Advertise", f"{base}/?ads=1")] + [(c, f"{base}/?city={c.replace(' ', '%20')}") for c in city_options]
+    st.markdown("**1) Share links**")
     st.dataframe(pd.DataFrame(links, columns=["Page", "Link"]), hide_index=True, use_container_width=True)
-    st.markdown("**Banner**")
+
+    st.markdown("**2) Tagged link builder** — so 'Traffic sources' can tell you where visitors come from")
+    st.caption("Streamlit cannot see the website a visitor came from. Add a tag to every link you post (WhatsApp, Instagram, Facebook…); the tag is what appears in Traffic sources.")
+    c1, c2, c3 = st.columns(3)
+    page = c1.selectbox("Link to", [p for p, _ in links], key="tag_page")
+    src = c2.text_input("Source (e.g. whatsapp, instagram, facebook, email)", value="whatsapp", key="tag_src")
+    camp = c3.text_input("Campaign (optional)", value="", key="tag_camp")
+    url = dict(links)[page]
+    from urllib.parse import quote_plus
+    sep = "&" if "?" in url else "?"
+    st.code(f"{url}{sep}utm_source={quote_plus(src.strip() or 'direct')}" + (f"&utm_campaign={quote_plus(camp.strip())}" if camp.strip() else ""), language=None)
+
+    st.markdown("**3) Top banner** (what visitors see right now)")
     render_split_banner(settings, "preview")
-    st.markdown("**Why is a widget (not) showing?**")
+
+    st.markdown("**4) Widget status**")
+    st.caption("✅ visible = shown to visitors. Hidden = not shown, with the reason (for example the End_Date has passed). "
+               "To fix: Content & Partners → Affiliate widgets → 'Extend'. / الويدجت المخفي مش بيظهر للزوار — السبب مكتوب جنبه.")
     status = ins.widget_status(widgets_df)
     st.dataframe(status[["Partner_Name", "Category", "City", "Pages", "visible", "reason"]] if not status.empty else status,
                  hide_index=True, use_container_width=True)
+
+    st.markdown("**5) Preview a page's widgets**")
     c1, c2 = st.columns(2)
-    page = c1.selectbox("Page", ["Plan Your Trip", "Flights", "Best Dates", "Hotel of the Day", "Deal Radar"], key="prev_page")
+    page_w = c1.selectbox("Page", ["Plan Your Trip", "Best Dates", "Hotel of the Day", "Deal Radar"], key="prev_page")
     city = c2.selectbox("City", [""] + list(city_options), key="prev_city")
-    st.markdown(f"**Widgets that visitors would see on '{page}'" + (f" · {city}" if city else "") + "**")
-    render_widgets(page, city, limit=6)
+    st.caption("Flights block (embedded under the weekend picker):")
+    if not render_widgets(page_w, city, limit=2, category="Flights", ignore_pages=True):
+        st.warning("No flights widget is visible. Check the status table above.")
+    st.caption("Featured partners block (under the hotels):")
+    render_widgets(page_w, city, limit=6, exclude_category="Flights")

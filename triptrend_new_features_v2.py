@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+MODULE_VERSION = "5.1"
+
 from datetime import datetime
 import hashlib
 import uuid
@@ -110,7 +112,9 @@ def _render_widget(row, key):
                 height = int(float(row.get("Height", 0) or 0)) or 520
             except (TypeError, ValueError):
                 height = 520
-            components.html(code, height=height, scrolling=True)
+            doc = ("<!doctype html><html><head><meta charset='utf-8'><base target='_blank'>"
+                   "<style>body{margin:0;font-family:system-ui,Arial,sans-serif}</style></head><body>" + code + "</body></html>")
+            components.html(doc, height=height, scrolling=True)
         if url.startswith("http"):
             st.link_button("Explore service", url, key=key)
         if promo_code:
@@ -285,8 +289,9 @@ def render_partner_directory(config=None):
     base = str(settings.get("site_url") or "https://triptrends.streamlit.app").rstrip("/")
     st.title("🗂️ Travel Partners Directory")
     st.caption("A free public index of travel companies, hotels, guides, drivers, bloggers and affiliate pages. Every listing links to the business's own page.")
-    st.success("✅ Listing is **free**. Share this page with companies so they can add themselves:")
-    st.code(f"{base}/?directory=1", language=None)
+    st.success("✅ Listing is **free** — any company can add itself. Send them this page:")
+    from triptrend_city_hub_v3 import render_share
+    render_share(f"{base}/?directory=1", "🔗 Share the directory link", "Add your business free to the TripTrend travel directory")
     records = _approved_partners()
     if records.empty:
         st.info("No partner profiles have been published yet — be the first!")
@@ -329,14 +334,16 @@ def render_partner_directory(config=None):
 
 
 def _event_date_series(events):
+    """Dates for any event layout: serials, ISO, 'Wed, Dec 9' (no year) and weekly 'Friday' events."""
     for col in ("Start_Date", "Event_Date", "Date", "start_date"):
         if col in events.columns:
-            return _sheet_dates(events[col])
+            dates, _weekly = ins.event_dates(events[col].astype(object))
+            return dates
     return pd.Series(pd.NaT, index=events.index)
 
 
 def render_events_explorer():
-    """Show destination cards, then upcoming events before a compact past-events section."""
+    """Destination cards, then only CURRENT and FUTURE events. A 'When' filter follows the weekend chosen on the home page."""
     events = external_events()
     if events.empty:
         events = _records("Events")
@@ -345,41 +352,50 @@ def render_events_explorer():
         st.info("No events have been added yet.")
         return
     events = events.copy()
-    dates = _event_date_series(events)
-    events["_event_date"] = dates
+    src_col = next((c for c in ("Start_Date", "Event_Date", "Date", "start_date") if c in events.columns), None)
+    if src_col:
+        events["_event_date"], events["_weekly"] = ins.event_dates(events[src_col].astype(object))
+    else:
+        events["_event_date"], events["_weekly"] = pd.NaT, False
     if "Status" in events.columns:
         events = events[events["Status"].astype(str).str.lower().isin(["active", "approved", "featured", ""])].copy()
-    # Public event cards show current and future events only. Historical rows
-    # remain in Google Sheets for records but are not promoted to visitors.
-    events = events[events["_event_date"].isna() | (events["_event_date"] >= pd.Timestamp.now().normalize())].copy()
+    today = pd.Timestamp.now().normalize()
+    events = events[events["_event_date"].notna() & (events["_event_date"] >= today)].copy()    # no past, no undated
     city_names = sorted([x for x in events["City"].astype(str).unique() if x.strip()], key=str.casefold)
     if not city_names:
-        st.info("No event destinations are available yet.")
+        st.info("No upcoming events are listed right now.")
         return
-    selected = st.session_state.get("event_city_card", city_names[0])
+    weekend = st.session_state.get("sel_weekend")
+    options = ["All upcoming", "Next 7 days"] + ([f"My weekend: {weekend['label']}"] if weekend else [])
+    when = st.radio("When", options, horizontal=True, key="events_when")
+    if when == "Next 7 days":
+        events = events[events["_event_date"] <= today + pd.Timedelta(days=7)]
+    elif when.startswith("My weekend") and weekend:
+        events = events[(events["_event_date"] >= pd.Timestamp(weekend["thu"])) & (events["_event_date"] <= pd.Timestamp(weekend["sat"]))]
+    city_names = sorted([x for x in events["City"].astype(str).unique() if x.strip()], key=str.casefold)
+    if not city_names:
+        st.info("No events match this date. Try 'All upcoming'.")
+        return
     cols = st.columns(min(4, len(city_names)))
     for i, name in enumerate(city_names):
-        subset = events[events["City"].astype(str).map(city_key).eq(city_key(name))]
-        upcoming_count = int((subset["_event_date"].isna() | (subset["_event_date"] >= pd.Timestamp.now().normalize())).sum())
+        count = int(events["City"].astype(str).map(city_key).eq(city_key(name)).sum())
         with cols[i % len(cols)]:
-            if st.button(f"📍 {name}\n{upcoming_count} upcoming", key=f"event_city_{city_key(name)}", use_container_width=True):
+            if st.button(f"📍 {name}\n{count} upcoming", key=f"event_city_{city_key(name)}", use_container_width=True):
                 st.session_state["event_city_card"] = name
                 st.rerun()
-    selected = st.session_state.get("event_city_card", city_names[0])
-    city_events = events[events["City"].astype(str).map(city_key).eq(city_key(selected))].copy()
-    today = pd.Timestamp.now().normalize()
-    upcoming = city_events[city_events["_event_date"].isna() | (city_events["_event_date"] >= today)].sort_values("_event_date")
+    selected = st.session_state.get("event_city_card")
+    if selected not in city_names:
+        selected = city_names[0]
+    upcoming = events[events["City"].astype(str).map(city_key).eq(city_key(selected))].sort_values("_event_date")
     st.markdown(f"### 📅 Upcoming events in {selected}")
-    if upcoming.empty:
-        st.info("No upcoming events are listed for this destination.")
-    else:
-        for _, row in upcoming.head(12).iterrows():
-            with st.container(border=True):
-                title = row.get("Event_Name", row.get("Name", "Event"))
-                date_text = _date(row.get("_event_date", "")) or "Date to be announced"
-                st.markdown(f"**🎉 {title}** · {date_text}")
-                st.caption(f"{row.get('Location', row.get('City_or_Venue', ''))} · {row.get('Cost', row.get('Price', '')) or 'Details available'}")
-                if str(row.get("Description", "")).strip(): st.write(row.get("Description"))
+    for _, row in upcoming.head(15).iterrows():
+        with st.container(border=True):
+            title = row.get("Event_Name", row.get("Name", "Event"))
+            when_text = ("Every " + row["_event_date"].day_name()) if row["_weekly"] else f"{row['_event_date']:%a %d %b %Y}"
+            st.markdown(f"**🎉 {title}** · {when_text}")
+            st.caption(f"{row.get('Location', row.get('City_or_Venue', ''))} · {row.get('Cost', row.get('Price', '')) or 'Details available'}")
+            if str(row.get("Description", "")).strip():
+                st.write(row.get("Description"))
 
 
 def _community_session_id():
@@ -525,17 +541,20 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
     if not hotel_available:
         st.info(err or "Hotel data is not available yet. Showing the available city data below.")
         df_all = pd.DataFrame()
-    weekend = None
+    weekend = None          # weekend used for prices (closest captured)
+    cal_weekend = None      # weekend chosen by the visitor (drives weather + events)
     selected_df = df_all
     if hotel_available:
         render_freshness(df_all)
-        weekend = render_weekend_picker(city, df_all)
+        cal_weekend, weekend = render_weekend_picker(city, df_all)
         selected_df = ins.for_weekend(df_all, weekend) if weekend else ins.weekend_only(df_all)
         if selected_df.empty:
             selected_df = df_all
         if data_mode == "Latest Snapshot Only" and "Import_Date" in selected_df.columns and (selected_df["Import_Date"] != "").any():
             selected_df = selected_df[selected_df["Import_Date"] == selected_df["Import_Date"].max()]
-    visit_date = weekend["fri"] if weekend else datetime.now().date()
+    else:
+        cal_weekend, _unused = render_weekend_picker(city, pd.DataFrame())
+    visit_date = (cal_weekend or weekend or {}).get("fri") or datetime.now().date()
     prices = pd.to_numeric(selected_df.get("Best_Price", pd.Series(dtype=float)), errors="coerce").dropna()
     hotels_from = prices.min() if not prices.empty else None
     hotel_avg = prices.mean() if not prices.empty else None
@@ -552,14 +571,17 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
     cards[0].metric("🏨 Hotels from", f"${hotels_from:,.0f}" if hotels_from is not None else "N/A")
     cards[1].metric("📊 Typical hotel", f"${hotel_avg:,.0f}" if hotel_avg is not None else "N/A")
     cards[2].metric("📅 Cheapest weekend day" if not wk_fair.empty else "📅 Cheapest arrival day", str(cheapest_day))
-    cards[3].metric("🎟️ Events", int(len(events)))
+    ev_dates, _weekly = ins.event_dates((events["Date"] if "Date" in events.columns else events.get("Event_Date", pd.Series(dtype=object))).astype(object)) if not events.empty else (pd.Series(dtype="datetime64[ns]"), None)
+    upcoming_events = int((ev_dates >= pd.Timestamp.now().normalize()).sum()) if not events.empty else 0
+    cards[3].metric("🎟️ Upcoming events", upcoming_events)
 
-    render_targeted_widgets("Plan Your Trip", city, limit=1, category="Flights", ignore_pages=True, title=f"✈️ Flights to {city}")
+    render_targeted_widgets("Plan Your Trip", city, limit=2, category="Flights", ignore_pages=True, title=f"✈️ Flights to {city}")
     if hotel_available:
         render_hotels_block(city, selected_df, config)
+    render_targeted_widgets("Plan Your Trip", city, limit=6, exclude_category="Flights", title="⭐ Featured partners")
+    if hotel_available:
         render_best_days_block(city, df_all)
-    render_weather_events(city, weekend, events, weather)
-    render_targeted_widgets("Plan Your Trip", city, limit=6, exclude_category="Flights")
+    render_weather_events(city, cal_weekend or weekend, events, weather)
     render_promo_codes(city, limit=6, compact=True)
     render_city_partners(city)
 
@@ -812,7 +834,8 @@ def render_best_dates(city: str, data_loader, data_mode: str):
         pct = (dear["price_index"] - cheap["price_index"]) / dear["price_index"] * 100 if dear["price_index"] else 0
         st.subheader("🔁 Move your trip")
         st.write(f"Inside the weekend, arriving on **{cheap['day']}** instead of **{dear['day']}** was about **{pct:.0f}% cheaper** for the same hotels.")
-    render_targeted_widgets("Best Dates", city, limit=3, exclude_category="Flights")
+    render_targeted_widgets("Best Dates", city, limit=2, category="Flights", ignore_pages=True, title=f"✈️ Flights to {city}")
+    render_targeted_widgets("Best Dates", city, limit=3, exclude_category="Flights", title="⭐ Featured partners")
 
 
 def render_advertiser_account_gate():
@@ -837,17 +860,22 @@ def render_advertiser_account_gate():
 
 
 def render_advertiser_notice(config=None):
+    from triptrend_city_hub_v3 import plan_prices
     settings = (config or {}).get("_settings", {})
-    monthly = settings.get("monthly_campaign_price", 10)
-    quarterly = settings.get("quarterly_campaign_price", 20)
-    lifetime = settings.get("lifetime_listing_price", 10)
+    monthly, quarterly = plan_prices(settings)
     configured_paypal = str(settings.get("paypal_email") or "").strip()
     paypal_email = configured_paypal if configured_paypal and "replace-with" not in configured_paypal.casefold() else "marketandsellbuy@gmail.com"
     phone = str(settings.get("cooperation_phone", "")).strip()
     email = str(settings.get("cooperation_email", "")).strip()
-    st.info(f"Campaign pricing: **${monthly} for one month** or **${quarterly} for three months**. Every approved new campaign receives a **30-day free trial**. A lifetime directory listing is **${lifetime}**. Payment method: **PayPal — {paypal_email}**. Contact us for cooperation, partnerships, or a custom campaign.")
+    st.info(f"Campaign pricing: **${monthly} for one month** or **${quarterly} for three months**. Every approved new campaign receives a **30-day free trial**. "
+            f"Listing in the Travel Partners Directory is **free**. Payment method: **PayPal — {paypal_email}**. Contact us for cooperation, partnerships, or a custom campaign.")
     contacts = []
-    if phone: contacts.append(f"📞 {phone}")
-    if email: contacts.append(f"✉️ {email}")
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if digits:
+        contacts.append(f"💬 [WhatsApp only: {phone}](https://wa.me/{digits})")
+    if email:
+        contacts.append(f"✉️ {email}")
     if contacts:
         st.success("Cooperation contact: " + " · ".join(contacts))
+
+

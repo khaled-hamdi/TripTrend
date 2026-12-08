@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+MODULE_VERSION = "5.1"
+
 import json
 import os
 from typing import Iterable, Sequence

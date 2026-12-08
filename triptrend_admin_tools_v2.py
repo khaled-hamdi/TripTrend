@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+MODULE_VERSION = "5.1"
 from datetime import datetime
 import uuid
 import pandas as pd
@@ -76,10 +78,16 @@ def render_expert_admin():
     q_pending = questions[questions.get("Status", pd.Series("", index=questions.index)).map(_is_pending)] if not questions.empty else questions
     a_pending = answers[answers.get("Status", pd.Series("", index=answers.index)).map(_is_pending)] if not answers.empty else answers
     r_open = requests[~requests.get("Status", pd.Series("", index=requests.index)).astype(str).str.casefold().isin(["closed", "completed", "rejected"])] if not requests.empty else requests
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Pending questions", len(q_pending))
-    c2.metric("Pending answers", len(a_pending))
-    c3.metric("Open data requests", len(r_open))
+    def _under_review(frame):
+        if frame is None or frame.empty or "Status" not in frame.columns:
+            return frame.iloc[0:0] if frame is not None else frame
+        return frame[frame["Status"].astype(str).str.strip().str.casefold().eq("under review")]
+    q_review = _under_review(q_pending)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("New questions", len(q_pending) - len(q_review), help="Waiting for you. Questions you marked 'Under review' are counted separately.")
+    c2.metric("Under review", len(q_review))
+    c3.metric("Pending answers", len(a_pending))
+    c4.metric("Open data requests", len(r_open))
 
     st.markdown("#### Visitor questions")
     if questions.empty:

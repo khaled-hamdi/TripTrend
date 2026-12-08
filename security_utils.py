@@ -1,3 +1,4 @@
+MODULE_VERSION = "5.1"
 import hashlib
 import hmac
 import os

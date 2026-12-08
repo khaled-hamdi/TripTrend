@@ -8,6 +8,8 @@ Storage = four small Google-Sheet tabs created on first use. Trust model:
 """
 from __future__ import annotations
 
+MODULE_VERSION = "5.1"
+
 import hashlib
 import hmac
 import re
@@ -466,14 +468,19 @@ def render_student_hub(config, settings, city_options):
     else:
         _section_checklist()
     base = str(settings.get("site_url") or "https://triptrends.streamlit.app").rstrip("/")
-    st.caption("Share this section:")
-    st.code(f"{base}/?student=1", language=None)
+    from triptrend_city_hub_v3 import render_share
+    render_share(f"{base}/?student=1", "🔗 Share Student Hub", "Student housing, community and budget tools")
 
 
 # ---------------- admin ----------------
 def render_student_admin():
     from triptrend_admin_tools_v2 import _set_fields
     st.subheader("🎓 Student Hub admin")
+    st.info("**How it works (3 steps)**\n\n"
+            "1️⃣ **Verified providers** — a landlord/office you checked yourself. You create a code for them; with it their listings go live at once and carry the ✅ badge.\n\n"
+            "2️⃣ **Review queue** — anything that needs your OK appears here: listings from providers without a code, and student posts that contain a phone/link/email. Approve or Reject.\n\n"
+            "3️⃣ **Sponsored content** — paid offers you add yourself; they are always labelled 'Sponsored Offer'.\n\n"
+            "1) مزوّد موثّق: بتراجعه إنت وتديله كود · 2) طابور المراجعة: اللي محتاج موافقتك · 3) إعلان مدفوع: بتضيفه إنت وبيظهر مكتوب عليه Sponsored.")
     providers, listings, posts = _recs("Student_Providers"), _recs("Student_Listings"), _recs("Student_Posts")
     pend_l = listings[listings["Status"].astype(str).str.lower().eq("pending review")] if not listings.empty else listings
     pend_p = posts[posts["Status"].astype(str).str.lower().eq("pending review")] if not posts.empty else posts
@@ -482,7 +489,7 @@ def render_student_admin():
     c3.metric("Posts", len(posts)); c4.metric("Pending posts", len(pend_p))
 
     st.markdown("#### ✅ Verified providers")
-    st.caption("Verify the provider yourself first (ID / ownership / office registration), then issue a code. The code is shown ONCE.")
+    st.caption("Check the provider yourself first (ID, ownership or office registration), then press the button. The code is shown ONCE — send it to them privately.")
     with st.form("sh_new_provider", clear_on_submit=True):
         a, b = st.columns(2)
         name = a.text_input("Provider name *"); ptype = b.selectbox("Type", PROVIDER_TYPES, key="sh_adm_ptype")

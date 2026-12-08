@@ -10,6 +10,8 @@ Worst case on a hard restart: you lose up to ~60 seconds of page-view rows.
 """
 from __future__ import annotations
 
+MODULE_VERSION = "5.1"
+
 import threading
 import time
 from typing import Sequence

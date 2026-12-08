@@ -7,6 +7,8 @@ Detail older than KEEP_DAYS is summarised into weekly statistics that are kept f
 """
 from __future__ import annotations
 
+MODULE_VERSION = "5.1"
+
 import json
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -104,6 +106,9 @@ def normalize_frame(raw: pd.DataFrame):
     bad = raw['arrival_dt'].dt.year.lt(2024).fillna(False)
     dropped = int(bad.sum())
     raw = raw[~bad].copy()
+    # Keep the original columns readable: Sheets serial numbers (e.g. 46306) become 2026-11-02.
+    raw['Booking_Date'] = raw['booking_dt'].dt.strftime('%Y-%m-%d').fillna('')
+    raw['Arrival_Date'] = raw['arrival_dt'].dt.strftime('%Y-%m-%d').fillna('')
     raw['day of arrival'] = raw['arrival_dt'].dt.day_name()
     raw['date of creat booking'] = raw['booking_dt']
     raw['start book'] = raw['booking_dt']

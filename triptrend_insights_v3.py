@@ -2,6 +2,8 @@
 Works on the frame produced by data_store.normalize_price_history / load_city_snapshot."""
 from __future__ import annotations
 
+MODULE_VERSION = "5.1"
+
 import re
 from datetime import date, datetime, timedelta
 from urllib.parse import quote_plus
@@ -232,3 +234,63 @@ def select_widgets(widgets: pd.DataFrame, page: str, city: str = "", category: s
     if "Priority" in w.columns:
         w = w.assign(_p=pd.to_numeric(w["Priority"], errors="coerce").fillna(9)).sort_values("_p").drop(columns="_p")
     return w.head(limit)
+
+
+# ---------------- event dates (the sheet holds 'Wed, Dec 9', 'Friday • 1:30 AM GMT+2', serial numbers...) ----------------
+_MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_WDAYS = {d: i for i, d in enumerate(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])}
+_YEARLESS = re.compile(r"^(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})$", re.I)
+_WEEKDAY_ONLY = re.compile(r"^(mon|tue|wed|thu|fri|sat|sun)[a-z]*$", re.I)
+
+
+def _clean_event_text(value) -> str:
+    t = str(value if value is not None else "").strip()
+    try:                                   # 'â€¢' = a bullet saved with the wrong code page
+        t = t.encode("cp1252").decode("utf-8") if "â" in t else t
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    return re.split(r"\s*[•·|]\s*|\s+at\s+\d", t)[0].strip()
+
+
+def parse_event_date(value, today: date | None = None):
+    """Returns (date or None, recurring_weekly: bool).
+    - Excel/Sheets serial numbers and ISO dates are read directly.
+    - 'Wed, Dec 9' has no year: use the year (last/this/next) whose weekday matches, closest to today.
+    - A bare weekday ('Friday', 'Friday • 1:30 AM') is a weekly event: next occurrence."""
+    today = today or date.today()
+    if isinstance(value, (pd.Timestamp, datetime)):
+        return pd.Timestamp(value).date(), False
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 20000 <= float(value) <= 80000:
+        return (pd.Timestamp("1899-12-30") + pd.to_timedelta(float(value), unit="D")).date(), False
+    t = _clean_event_text(value)
+    if not t or t.lower() in {"nan", "none", "tbd", "tba"}:
+        return None, False
+    if re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}.*", t):
+        d = pd.to_datetime(t[:10], errors="coerce")
+        return (None if pd.isna(d) else d.date()), False
+    m = _YEARLESS.match(t)
+    if m:
+        wd, mon, day = m.group(1), _MONTHS[m.group(2).lower()], int(m.group(3))
+        cands = []
+        for y in (today.year - 1, today.year, today.year + 1):
+            try:
+                c = date(y, mon, day)
+            except ValueError:
+                continue
+            if wd is None or c.weekday() == _WDAYS[wd.lower()]:
+                cands.append(c)
+        if cands:
+            return min(cands, key=lambda c: abs((c - today).days)), False
+    w = _WEEKDAY_ONLY.match(t)
+    if w:
+        target = _WDAYS[w.group(1).lower()]
+        return today + timedelta(days=(target - today.weekday()) % 7), True
+    d = pd.to_datetime(t, errors="coerce")
+    return (None if pd.isna(d) else d.date()), False
+
+
+def event_dates(series: pd.Series, today: date | None = None):
+    """(dates Series of Timestamps/NaT, recurring Series of bool)."""
+    parsed = [parse_event_date(v, today) for v in series.tolist()]
+    dates = pd.Series([pd.NaT if p[0] is None else pd.Timestamp(p[0]) for p in parsed], index=series.index)
+    return dates, pd.Series([p[1] for p in parsed], index=series.index)

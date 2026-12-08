@@ -61,7 +61,7 @@ import data_store as ds
 from analytics_buffer import enqueue_visit
 from security_utils import verify_password, default_admin_entry, default_download_code
 from triptrend_student_hub_v3 import render_student_hub, render_student_admin
-from triptrend_city_hub_v3 import (inject_css, render_split_banner, render_home_hero, render_flights_page,
+from triptrend_city_hub_v3 import (inject_css, render_split_banner, render_home_hero,
                                    render_collab_page, render_admin_data_tab, render_admin_preview)
 
 # ======================================================================================
@@ -120,7 +120,7 @@ def _city_hub_query(city: str) -> str:
 
 def get_default_config():
     return {
-        "_settings": {"public_access": True, "default_landing_page": "🧳 Plan Your Trip", "download_code": default_download_code(), "show_explore_cards": True, "show_free_campaign_cta": True, "free_campaign_pages": "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert", "cooperation_phone": "", "cooperation_email": "", "monthly_campaign_price": 10, "quarterly_campaign_price": 20, "lifetime_listing_price": 10, "campaign_plan_1_name": "Monthly Campaign", "campaign_plan_1_months": 1, "campaign_plan_1_price": 10, "campaign_plan_2_name": "Quarterly Campaign", "campaign_plan_2_months": 3, "campaign_plan_2_price": 20, "campaign_plan_3_name": "Six-Month Campaign", "campaign_plan_3_months": 6, "campaign_plan_3_price": 35, "campaign_plan_4_name": "Annual Campaign", "campaign_plan_4_months": 12, "campaign_plan_4_price": 60},
+        "_settings": {"public_access": True, "default_landing_page": "🧳 Plan Your Trip", "download_code": default_download_code(), "show_explore_cards": True, "show_free_campaign_cta": True, "free_campaign_pages": "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert", "cooperation_phone": "", "cooperation_email": "", "monthly_campaign_price": 10, "quarterly_campaign_price": 20, "campaign_plan_1_name": "Monthly Campaign", "campaign_plan_1_months": 1, "campaign_plan_1_price": 10, "campaign_plan_2_name": "Quarterly Campaign", "campaign_plan_2_months": 3, "campaign_plan_2_price": 20, "campaign_plan_3_name": "Six-Month Campaign", "campaign_plan_3_months": 6, "campaign_plan_3_price": 35, "campaign_plan_4_name": "Annual Campaign", "campaign_plan_4_months": 12, "campaign_plan_4_price": 60},
         "_sponsors": {"General": []},
         "_stats": {"daily": {}, "total": {}},
         "_affiliate_networks": {},
@@ -538,7 +538,6 @@ def render_explore_cards(page_map, settings):
         ("🧳 Plan Your Trip", "Hotels, costs, weather, events and trip advice."),
         ("🗂️ Travel Partners Directory", "Free listing for companies, guides, drivers and bloggers — with your own link."),
         ("🤝 Partner with Us", "Add your business, advertise, or build a page of your own."),
-        ("✈️ Flights", "Search flights, then pick your weekend hotel."),
         ("🎓 Student Hub", "Student housing, community answers, a budget calculator and a moving checklist."),
         ("🎟️ Deals & Events", "Discover current offers and upcoming events."),
         ("📅 Best Dates & Booking Advice", "Find better dates and booking patterns."),
@@ -572,7 +571,7 @@ def render_free_campaign_cta(current_page: str, settings):
         c1.markdown("**🎁 Have a travel offer or tourism campaign?**")
         c1.caption("Submit your campaign for a free 30-day trial. Content is reviewed before publication.")
         if c2.button("Add it free", type="primary", use_container_width=True, key=f"free_campaign_cta_{hash(current_page)}"):
-            st.session_state.current_page = "💼 Advertise"
+            st.session_state["pending_page"] = "💼 Advertise"
             st.rerun()
 
 def generate_fun_facts(df, col_map, city, lang="English"):
@@ -676,7 +675,32 @@ def generate_marketing_facts(latest_df, history_df, col_map, city, lang="English
 # ======================================================================================
 st.set_page_config(page_title=f"TripTrend {APP_VERSION}", page_icon="🏨", layout="wide")
 
+REQUIRED_MODULE_VERSION = "5.1"
+
+
+def _outdated_files():
+    """Clear message instead of a redacted TypeError when only some files of the package were uploaded."""
+    import importlib
+    names = ["triptrend_new_features_v2", "triptrend_admin_tools_v2", "triptrend_city_hub_v3", "triptrend_student_hub_v3",
+             "triptrend_insights_v3", "data_store", "analytics_buffer", "security_utils", "google_sheets_adapter", "campaign_features_v2"]
+    old = []
+    for n in names:
+        try:
+            mod = importlib.import_module(n)
+        except Exception:
+            old.append(f"{n}.py (missing)")
+            continue
+        if getattr(mod, "MODULE_VERSION", "0") != REQUIRED_MODULE_VERSION:
+            old.append(f"{n}.py")
+    return old
+
+
 def main():
+    old_files = _outdated_files()
+    if old_files:
+        st.error("⚠️ Some files in your GitHub repository are older than this package. Upload these files from the V5 package, then reboot the app:")
+        st.code("\n".join(old_files), language=None)
+        st.stop()
     inject_css()
     # Optional tabs are an admin-maintenance task. Running ensure_tab for all
     # of them on every public visit adds many Sheets API calls before the guest
@@ -684,7 +708,7 @@ def main():
     if sheets_configured() and st.session_state.get('role') == 'admin':
         ensure_new_tabs()
     config = load_config()
-    settings = config.get("_settings", {"public_access": True, "default_landing_page": "🧳 Plan Your Trip", "download_code": default_download_code(), "show_visitor_counter": True, "show_explore_cards": True, "show_free_campaign_cta": True, "free_campaign_pages": "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert", "cooperation_phone": "", "cooperation_email": "", "monthly_campaign_price": 10, "quarterly_campaign_price": 20, "lifetime_listing_price": 10})
+    settings = config.get("_settings", {"public_access": True, "default_landing_page": "🧳 Plan Your Trip", "download_code": default_download_code(), "show_visitor_counter": True, "show_explore_cards": True, "show_free_campaign_cta": True, "free_campaign_pages": "Plan Your Trip,Deals & Events,Traveler Community,Traveler Guide,Ask a Travel Expert", "cooperation_phone": "", "cooperation_email": "", "monthly_campaign_price": 10, "quarterly_campaign_price": 20})
     settings.setdefault("show_visitor_counter", True)
     settings.setdefault("show_explore_cards", True)
     settings.setdefault("show_free_campaign_cta", True)
@@ -693,7 +717,6 @@ def main():
     settings.setdefault("cooperation_email", "")
     settings.setdefault("monthly_campaign_price", 10)
     settings.setdefault("quarterly_campaign_price", 20)
-    settings.setdefault("lifetime_listing_price", 10)
     settings.setdefault("site_url", "https://triptrends.streamlit.app")
     settings.setdefault("auto_guest_entry", True)
     settings.setdefault("student_hub_enabled", True)
@@ -783,11 +806,11 @@ def main():
         return
 
     page_map = {
-        "planner": "🧳 Plan Your Trip", "flights": "✈️ Flights", "student": "🎓 Student Hub", "best_dates": "📅 Best Dates & Booking Advice",
+        "planner": "🧳 Plan Your Trip", "student": "🎓 Student Hub", "best_dates": "📅 Best Dates & Booking Advice",
         "deals_events": "🎟️ Deals & Events", "directory": "🗂️ Travel Partners Directory",
         "collab": "🤝 Partner with Us", "advertise": "💼 Advertise", "community": "👥 Traveler Community",
         "comparison": "🌍 Compare Destinations", "professional": "📊 Professional Tools",
-        "guide": "🧭 Traveler Guide", "campaigns": "📣 Campaigns",
+        "guide": "🧭 Traveler Guide",
         "creators": "🎥 Creator Hub", "promos": "🎁 Partner Promo Codes",
         "contact": "✉️ Contact & Feedback", "admin": "⚙️ Admin Control Panel"
     }
@@ -813,7 +836,7 @@ def main():
             st.session_state["current_page"] = "🎓 Student Hub"
             st.session_state["deep_link_applied"] = True
         for flag, target in (("directory", "🗂️ Travel Partners Directory"), ("collab", "🤝 Partner with Us"),
-                             ("flights", "✈️ Flights"), ("ads", "💼 Advertise"), ("promos", "🎁 Partner Promo Codes")):
+                             ("ads", "💼 Advertise"), ("promos", "🎁 Partner Promo Codes")):
             if _flag(flag):
                 st.session_state["current_page"] = target
                 st.session_state["deep_link_applied"] = True
@@ -884,7 +907,7 @@ def main():
     render_vip_banner(config)
 
     city = None
-    if selected_page not in ["🌍 Compare Destinations", "✈️ Flights", "🤝 Partner with Us", "🎓 Student Hub", "⚙️ Admin Control Panel", "🎟️ Deals & Events", "🗂️ Travel Partners Directory", "📊 Professional Tools", "💼 Advertise", "👥 Traveler Community", "🧳 Plan Your Trip", "📅 Best Dates & Booking Advice", "📣 Campaigns", "🎥 Creator Hub", "🎁 Partner Promo Codes", "✉️ Contact & Feedback"]:
+    if selected_page not in ["🌍 Compare Destinations", "🤝 Partner with Us", "🎓 Student Hub", "⚙️ Admin Control Panel", "🎟️ Deals & Events", "🗂️ Travel Partners Directory", "📊 Professional Tools", "💼 Advertise", "👥 Traveler Community", "🧳 Plan Your Trip", "📅 Best Dates & Booking Advice", "📣 Campaigns", "🎥 Creator Hub", "🎁 Partner Promo Codes", "✉️ Contact & Feedback"]:
         city = city_cards("Select City", city_options, f"page_city_{selected_page}")
         st.sidebar.subheader("📥 Data Export")
         with st.sidebar.expander("Protected Download"):
@@ -910,8 +933,8 @@ def main():
                     if sc2.button("Open Student Hub", key="home_student_cta", use_container_width=True):
                         st.session_state["pending_page"] = "🎓 Student Hub"
                         st.rerun()
-            render_targeted_widgets("Plan Your Trip", "", limit=1, category="Flights", ignore_pages=True, title="✈️ Flights")
-            render_targeted_widgets("Plan Your Trip", "", limit=4, exclude_category="Flights", title="🎒 Travel essentials")
+            render_targeted_widgets("Plan Your Trip", "", limit=2, category="Flights", ignore_pages=True, title="✈️ Flights")
+            render_targeted_widgets("Plan Your Trip", "", limit=4, exclude_category="Flights", title="⭐ Featured partners")
             render_explore_cards(page_map, settings)
         else:
             st.session_state["hub_city"] = hub_city
@@ -921,9 +944,6 @@ def main():
                 st.query_params.pop("city", None)
                 st.rerun()
             render_trip_planner(hub_city, load_data, data_mode, config)
-
-    elif selected_page == "✈️ Flights":
-        render_flights_page(city_options, render_targeted_widgets)
 
     elif selected_page == "🤝 Partner with Us":
         render_collab_page(config, settings, city_options)
@@ -978,13 +998,13 @@ def main():
         st.markdown("---")
         render_events_explorer()
         st.markdown("---")
-        render_campaign_page(config=config)
+        render_campaign_page(config=config, mode="gallery")
 
     elif selected_page == "💼 Advertise":
         st.title("💼 Advertise on TripTrend")
         render_advertiser_notice(config)
         st.success("No account needed: fill the form below and we will contact you. An account is optional (to track campaigns).")
-        render_campaign_page(config=config)
+        render_campaign_page(config=config, mode="submit")
         with st.expander("Optional: create an advertiser account"):
             render_advertiser_account_gate()
 
@@ -1012,7 +1032,7 @@ def main():
         render_ask_travel_expert()
 
     elif selected_page == "📣 Campaigns":
-        render_campaign_page(config=config)
+        render_campaign_page(config=config, mode="gallery")
 
     elif selected_page == "🎥 Creator Hub":
         render_creator_hub()
@@ -1117,7 +1137,7 @@ def main():
 
     elif selected_page == "⚙️ Admin Control Panel":
         st.title(f"⚙️ Admin Panel {APP_VERSION}")
-        tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs(["👤 Users", "🔧 Settings", "📈 Usage Stats", "🔍 Diagnostics", "📥 Daily Import", "🧩 Content & Partners", "🗄️ Data", "👀 Preview", "🎓 Student Hub"])
+        tab1, tab2, tab3, tab4, tab5, tab6, tab8, tab9 = st.tabs(["👤 Users", "🔧 Settings", "📈 Usage Stats", "🔍 Diagnostics", "📥 Daily Import & Publish", "🧩 Content & Partners", "👀 Preview", "🎓 Student Hub"])
         with tab1:
             user_list = {k:v for k,v in config.items() if k not in ["_settings", "_sponsors", "_stats", "_affiliate_networks", "_affiliate_widgets", "_travel_tips", "_paid_ads"]}
             st.dataframe(pd.DataFrame.from_dict(user_list, orient='index').reset_index().rename(columns={'index':'User'}), hide_index=True)
@@ -1132,14 +1152,14 @@ def main():
             settings["free_campaign_pages"] = ",".join(selected_cta_pages)
             settings["download_code"] = st.text_input("Download Password", value=settings.get("download_code", default_download_code()))
             st.markdown("#### Cooperation & campaign contact")
-            settings["cooperation_phone"] = st.text_input("Cooperation phone / WhatsApp", value=str(settings.get("cooperation_phone", "")))
+            settings["cooperation_phone"] = st.text_input("Cooperation WhatsApp number (WhatsApp only — no calls)", value=str(settings.get("cooperation_phone", "")))
             settings["cooperation_email"] = st.text_input("Cooperation email", value=str(settings.get("cooperation_email", "")))
             settings["site_url"] = st.text_input("Public site URL (used in share links)", value=str(settings.get("site_url", "https://triptrends.streamlit.app")))
             settings["snapshot_keep_days"] = st.number_input("Detailed price rows kept (days) — older rows become weekly statistics", min_value=30, max_value=730, value=int(settings.get("snapshot_keep_days", 120)), step=10)
-            p1, p2, p3 = st.columns(3)
+            p1, p2 = st.columns(2)
             settings["monthly_campaign_price"] = p1.number_input("Monthly campaign ($)", min_value=0, value=int(settings.get("monthly_campaign_price", 10)), step=1)
             settings["quarterly_campaign_price"] = p2.number_input("Quarterly campaign ($)", min_value=0, value=int(settings.get("quarterly_campaign_price", 20)), step=1)
-            settings["lifetime_listing_price"] = p3.number_input("Lifetime directory listing ($)", min_value=0, value=int(settings.get("lifetime_listing_price", 10)), step=1)
+            st.caption("Directory listing for companies is free (no price setting needed).")
             st.markdown("#### Flexible campaign plans (blank name = hidden plan)")
             for i in range(1, 5):
                 a, b, c = st.columns([2, 1, 1])
@@ -1157,7 +1177,7 @@ def main():
                 if sheets_configured():
                     try:
                         flexible_rows = [[f"campaign_plan_{i}_{field}", settings[f"campaign_plan_{i}_{field}"]] for i in range(1, 5) for field in ("name", "months", "price")]
-                        append_rows("Settings", [["show_visitor_counter", str(bool(settings["show_visitor_counter"]))], ["show_explore_cards", str(bool(settings["show_explore_cards"]))], ["show_free_campaign_cta", str(bool(settings["show_free_campaign_cta"]))], ["free_campaign_pages", settings["free_campaign_pages"]], ["cooperation_phone", settings["cooperation_phone"]], ["cooperation_email", settings["cooperation_email"]], ["monthly_campaign_price", settings["monthly_campaign_price"]], ["quarterly_campaign_price", settings["quarterly_campaign_price"]], ["lifetime_listing_price", settings["lifetime_listing_price"]], ["site_url", settings["site_url"]], ["snapshot_keep_days", settings["snapshot_keep_days"]]] + flexible_rows, headers=["Setting_Key", "Setting_Value"])
+                        append_rows("Settings", [["show_visitor_counter", str(bool(settings["show_visitor_counter"]))], ["show_explore_cards", str(bool(settings["show_explore_cards"]))], ["show_free_campaign_cta", str(bool(settings["show_free_campaign_cta"]))], ["free_campaign_pages", settings["free_campaign_pages"]], ["cooperation_phone", settings["cooperation_phone"]], ["cooperation_email", settings["cooperation_email"]], ["monthly_campaign_price", settings["monthly_campaign_price"]], ["quarterly_campaign_price", settings["quarterly_campaign_price"]], ["site_url", settings["site_url"]], ["snapshot_keep_days", settings["snapshot_keep_days"]]] + flexible_rows, headers=["Setting_Key", "Setting_Value"])
                     except Exception as exc:
                         st.warning(f"Local setting saved, but Google Sheets setting could not be updated: {exc}")
                 st.success("Updated!")
@@ -1190,7 +1210,11 @@ def main():
                     source_rows = source_rows.replace("", "Direct")
                     source_summary = source_rows.value_counts().rename_axis("Source").reset_index(name="Page Views")
                     st.markdown("#### Traffic sources")
+                    source_summary["Source"] = source_summary["Source"].replace({"Direct": "Direct / untagged"})
                     st.dataframe(source_summary, hide_index=True, use_container_width=True)
+                    st.caption("⚠️ Streamlit cannot see where a visitor came from. A source appears ONLY when the link carries a tag "
+                               "(?utm_source=whatsapp). Everything else — Google, Facebook, copied links, bots — is 'Direct / untagged'. "
+                               "Use Admin → Preview → Tagged link builder for every link you post. Page views count one per page per visit, not people.")
                 summary = []
                 # Include retired/older page names already present in the
                 # analytics tab so the page table reconciles with sources.
@@ -1301,7 +1325,8 @@ def main():
                             st.error(f"Google Sheets write failed: {e}")
         with tab6:
             render_content_admin()
-        with tab7:
+        with tab5:
+            st.markdown("---")
             render_admin_data_tab(settings, lambda: read_tab("Price_History", range_end="V"))
         with tab9:
             render_student_admin()

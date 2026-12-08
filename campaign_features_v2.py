@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+MODULE_VERSION = "5.1"
+
 from datetime import datetime, timedelta
 import hashlib
 import html
@@ -184,9 +186,11 @@ def _campaign_plans(config=None):
     return plans
 
 
-def render_campaign_page(public_offer_id: str = "", config=None) -> None:
-    st.title("📣 Monthly Travel Offers & Campaigns")
-    st.write("Discover current travel programs, services, creator campaigns, and city offers.")
+def render_campaign_page(public_offer_id: str = "", config=None, mode: str = "all") -> None:
+    """mode: "all" (gallery + form, legacy) · "gallery" (live offers only) · "submit" (the advertiser form only)."""
+    if mode != "submit":
+        st.title("📣 Monthly Travel Offers & Campaigns")
+        st.write("Discover current travel programs, services, creator campaigns, and city offers.")
     offers = _active_offers()
     if public_offer_id:
         offers = offers[offers.get("Offer_ID", pd.Series(dtype=str)).astype(str).eq(str(public_offer_id))]
@@ -196,9 +200,11 @@ def render_campaign_page(public_offer_id: str = "", config=None) -> None:
         st.info("Public campaign page — share this link on social media.")
         _offer_card(offers.iloc[0], 0, page_name="Public Campaign")
         return
-    if offers.empty:
+    if mode == "submit":
+        offers = offers.iloc[0:0]
+    if offers.empty and mode != "submit":
         st.info("No active offers are published yet. Be the first to create a campaign.")
-    else:
+    elif not offers.empty:
         c1, c2, c3 = st.columns(3)
         cities = sorted([x for x in offers.get("City", pd.Series(dtype=str)).dropna().astype(str).unique() if x])
         types = sorted([x for x in offers.get("Offer_Type", pd.Series(dtype=str)).dropna().astype(str).unique() if x])
@@ -217,11 +223,19 @@ def render_campaign_page(public_offer_id: str = "", config=None) -> None:
             shown = shown.sort_values("Featured", ascending=False)
         for idx, (_, row) in enumerate(shown.head(30).iterrows()):
             _offer_card(row, idx)
-    st.markdown("---")
+    if mode == "gallery":
+        if st.button("📢 Advertise your own campaign", key="gallery_to_advertise"):
+            st.session_state["pending_page"] = "💼 Advertise"
+            st.rerun()
+        return
+    if mode != "submit":
+        st.markdown("---")
     st.subheader("Create your campaign")
     plan_labels = [x[0] for x in _campaign_plans(config)]
     st.caption("Submit one form for a free 30-day trial or choose one of the administrator-configured campaign plans. Your content is reviewed before publication.")
-    if st.button("Create Your Campaign", type="primary"):
+    if mode == "submit":
+        st.session_state["show_campaign_form"] = True
+    elif st.button("Create Your Campaign", type="primary"):
         st.session_state["show_campaign_form"] = True
     if st.session_state.get("show_campaign_form"):
         _render_campaign_form(config, plan_labels)
