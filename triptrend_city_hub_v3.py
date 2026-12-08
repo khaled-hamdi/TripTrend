@@ -332,10 +332,10 @@ def render_collab_page(config: dict, settings: dict, city_options):
     st.markdown("""<div class='tt-hero'><h1>🤝 تعاون معنا · Partner with TripTrend</h1>
 <p>أضف شركتك مجانًا، أو أعلن، أو اطلب صفحة خاصة بك — ونكبّر البيزنس مع بعض.<br>Add your business for free, advertise, or build a page of your own.</p></div>""",
                 unsafe_allow_html=True)
-    cards = [("🗂️ أضف شركتك مجانًا", "Free directory listing with your own link — companies, guides, drivers, bloggers, affiliate pages.", "🗂️ Travel Partners Directory"),
-             (f"📢 أعلن (${monthly}/شهر · ${quarterly}/3 شهور)", "Banner + campaign cards on the pages travellers use to choose their weekend.", "💼 Advertise"),
-             ("✈️ صفحتك الخاصة", "Your own TripTrend page: profile, offers and links — shareable as ?partner=your-name.", None),
-             ("💡 فكرة أو اقتراح", "Co-branded city guides, weekend packages, price-widgets for your website, data reports for hotels…", None)]
+    cards = [("🗂️ أضف شركتك مجانًا , Add Your company For Free", "Free directory listing with your own link — companies, guides, drivers, bloggers, affiliate pages.", "🗂️ Travel Partners Directory"),
+             (f"📢 Ads 10$ per Month or 20$ per 3 Months  أعلن (${monthly}/شهر · ${quarterly}/3 شهور)", "Banner + campaign cards on the pages travellers use to choose their weekend.", "💼 Advertise"),
+             ("✈️ صفحتك الخاصة  Your Own Page", "Your own TripTrend page: profile, offers and links — shareable as ?partner=your-name.", None),
+             ("💡Idea or suggestion  فكرة أو اقتراح", "Co-branded city guides, weekend packages, price-widgets for your website, data reports for hotels…", None)]
     cols = st.columns(2)
     for i, (title, body, target) in enumerate(cards):
         with cols[i % 2].container(border=True):
