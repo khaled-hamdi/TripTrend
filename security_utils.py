@@ -39,7 +39,7 @@ def verify_password(stored, supplied) -> bool:
 def default_admin_entry() -> dict:
     """No more admin/admin123. Set ADMIN_PASSWORD in Streamlit secrets; without it
     the fallback admin gets a random password nobody knows (use the Users tab)."""
-    pwd = _secret('ADMIN_PASSWORD') or _stable_random('admin')
+    pwd = _secret('123456') or _stable_random('admin')
     return {"password": pwd, "role": "admin", "allowed_pages": ["all"], "last_login": "N/A",
             "expiry_date": "2099-12-31", "status": "active"}
 
