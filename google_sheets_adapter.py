@@ -1,12 +1,24 @@
 from __future__ import annotations
 
-MODULE_VERSION = "5.1"
+MODULE_VERSION = "5.3"
 
 import json
 import os
 from typing import Iterable, Sequence
 
 SCOPES = ['https://www.googleapis.com/auth/spreadsheets']
+
+
+def _toml_secrets() -> dict:
+    """GitHub Actions only: STREAMLIT_SECRETS_TOML = the text copied from Streamlit Cloud -> Settings -> Secrets."""
+    raw = os.getenv('STREAMLIT_SECRETS_TOML', '').strip()
+    if not raw:
+        return {}
+    try:
+        import tomllib
+        return tomllib.loads(raw)
+    except Exception:
+        return {}
 
 
 def _credentials():
@@ -20,10 +32,14 @@ def _credentials():
     except Exception:
         pass
     raw = os.getenv('GOOGLE_SERVICE_ACCOUNT_JSON', '').strip()
-    if not raw:
-        raise RuntimeError('gcp_service_account or GOOGLE_SERVICE_ACCOUNT_JSON is not configured')
-    info = json.loads(raw)
-    return Credentials.from_service_account_info(info, scopes=SCOPES)
+    if raw:
+        return Credentials.from_service_account_info(json.loads(raw), scopes=SCOPES)
+    toml = _toml_secrets()
+    info = toml.get('gcp_service_account') or (toml if 'client_email' in toml else None)
+    if info:
+        return Credentials.from_service_account_info(dict(info), scopes=SCOPES)
+    raise RuntimeError('Google credentials are not configured: set STREAMLIT_SECRETS_TOML (the text of your Streamlit Secrets) '
+                       'or GOOGLE_SERVICE_ACCOUNT_JSON')
 
 
 def _build_service():
@@ -56,6 +72,8 @@ def spreadsheet_id() -> str:
             value = str(st.secrets.get('TRIPTREND_SPREADSHEET_ID', '')).strip()
         except Exception:
             value = ''
+    if not value:
+        value = str(_toml_secrets().get('TRIPTREND_SPREADSHEET_ID', '')).strip()
     if not value:
         raise RuntimeError('TRIPTREND_SPREADSHEET_ID is not configured')
     return value
@@ -182,9 +200,41 @@ def append_rows(tab_name: str, rows: Iterable[Sequence], headers: Sequence | Non
 
 def replace_tab(tab_name: str, rows: Iterable[Sequence]):
     values = [list(row) for row in rows]
-    return _service().spreadsheets().values().update(
+    result = _service().spreadsheets().values().update(
         spreadsheetId=spreadsheet_id(),
         range=f"'{tab_name}'!A1",
         valueInputOption='USER_ENTERED',
         body={'values': values},
     ).execute()
+    try:                      # without this, the next admin action re-read the OLD cached rows and overwrote the last edit
+        import streamlit as st
+        st.cache_data.clear()
+    except Exception:
+        pass
+    return result
+
+
+def append_records(tab_name: str, records: Iterable[dict], default_headers: Sequence | None = None, invalidate: bool = True):
+    """Append dict records using the HEADER ROW THAT IS ACTUALLY IN THE SHEET.
+
+    Plain append_rows() writes values by position, so when the sheet has extra/reordered columns the data lands
+    under the wrong header (this happened with Campaign_Requests: 24 values written into a 35-column sheet).
+    Here every value is placed under its own column name; unknown columns stay empty."""
+    records = [dict(r) for r in records]
+    if not records:
+        return None
+    head = []
+    try:
+        head = _service().spreadsheets().values().get(
+            spreadsheetId=spreadsheet_id(), range=f"'{tab_name}'!A1:ZZ1",
+            majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE').execute().get('values', [])
+    except Exception:
+        head = []
+    headers = [str(h).strip() for h in head[0]] if head and head[0] else []
+    if not headers:
+        if not default_headers:
+            raise RuntimeError(f"{tab_name} has no header row")
+        ensure_tab(tab_name, default_headers)
+        headers = list(default_headers)
+    rows = [[rec.get(h, '') for h in headers] for rec in records]
+    return append_rows(tab_name, rows, invalidate=invalidate)

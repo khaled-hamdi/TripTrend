@@ -1,5 +1,25 @@
 import streamlit as st
 import streamlit.components.v1 as components
+
+REQUIRED_FILES = ["app.py", "analytics_buffer.py", "campaign_features_v2.py", "data_store.py", "google_sheets_adapter.py",
+                  "security_utils.py", "triptrend_admin_tools_v2.py", "triptrend_city_hub_v3.py", "triptrend_data_engine.py",
+                  "triptrend_external_data_v2.py", "triptrend_import_to_sheets_v2.py", "triptrend_insights_v3.py",
+                  "triptrend_new_features_v2.py", "triptrend_sheets_config.py", "triptrend_student_hub_v3.py", "requirements.txt"]
+
+
+def _early_file_check():
+    import os as _os
+    here = _os.path.dirname(_os.path.abspath(__file__))
+    missing = [f for f in REQUIRED_FILES if not _os.path.exists(_os.path.join(here, f))]
+    if missing:
+        st.set_page_config(page_title="TripTrend – setup", page_icon="🏨", layout="wide")
+        st.error("⚠️ These files are missing from your GitHub repository. Upload them from the V5 package (same folder as app.py), then reboot the app:")
+        st.code("\n".join(missing), language=None)
+        st.caption("الملفات دي ناقصة من الريبو — ارفعها جنب app.py ثم Reboot.")
+        st.stop()
+
+
+_early_file_check()
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
@@ -676,30 +696,45 @@ def generate_marketing_facts(latest_df, history_df, col_map, city, lang="English
 st.set_page_config(page_title=f"TripTrend {APP_VERSION}", page_icon="🏨", layout="wide")
 
 REQUIRED_MODULE_VERSION = "5.1"
+REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter": "5.3", "triptrend_city_hub_v3": "5.3",
+                     "campaign_features_v2": "5.3", "triptrend_admin_tools_v2": "5.3"}      # modules that changed after 5.1
 
 
 def _outdated_files():
-    """Clear message instead of a redacted TypeError when only some files of the package were uploaded."""
+    """Returns (problems, reloaded). Shows the version found in each file; a stale in-memory copy is reloaded once."""
     import importlib
     names = ["triptrend_new_features_v2", "triptrend_admin_tools_v2", "triptrend_city_hub_v3", "triptrend_student_hub_v3",
              "triptrend_insights_v3", "data_store", "analytics_buffer", "security_utils", "google_sheets_adapter", "campaign_features_v2"]
-    old = []
+    problems, reloaded = [], False
     for n in names:
         try:
             mod = importlib.import_module(n)
-        except Exception:
-            old.append(f"{n}.py (missing)")
+        except Exception as exc:
+            problems.append(f"{n}.py — cannot be imported ({type(exc).__name__}: {exc})")
             continue
-        if getattr(mod, "MODULE_VERSION", "0") != REQUIRED_MODULE_VERSION:
-            old.append(f"{n}.py")
-    return old
+        ver = getattr(mod, "MODULE_VERSION", None)
+        need = REQUIRED_VERSIONS.get(n, REQUIRED_MODULE_VERSION)
+        if ver != need:
+            try:                                   # maybe an old copy is still loaded in memory
+                importlib.reload(mod)
+                reloaded = True
+                ver = getattr(mod, "MODULE_VERSION", None)
+            except Exception:
+                pass
+        if ver != need:
+            problems.append(f"{n}.py — found version {ver or 'none (old file)'}, needs {need}")
+    return problems, reloaded
 
 
 def main():
-    old_files = _outdated_files()
+    old_files, reloaded = _outdated_files()
+    if not old_files and reloaded and not st.session_state.get("_modules_reloaded_once"):
+        st.session_state["_modules_reloaded_once"] = True      # stale modules were refreshed: rerun so app.py rebinds them
+        st.rerun()
     if old_files:
         st.error("⚠️ Some files in your GitHub repository are older than this package. Upload these files from the V5 package, then reboot the app:")
         st.code("\n".join(old_files), language=None)
+        st.caption("If you just uploaded them: open 'Manage app' → Reboot. / لو لسه رافعهم: Manage app ثم Reboot.")
         st.stop()
     inject_css()
     # Optional tabs are an admin-maintenance task. Running ensure_tab for all
@@ -720,6 +755,7 @@ def main():
     settings.setdefault("site_url", "https://triptrends.streamlit.app")
     settings.setdefault("auto_guest_entry", True)
     settings.setdefault("student_hub_enabled", True)
+    settings.setdefault("banner_slots", 2)
     for i, defaults in enumerate([("Monthly Campaign", 1, 10), ("Quarterly Campaign", 3, 20), ("Six-Month Campaign", 6, 35), ("Annual Campaign", 12, 60)], 1):
         settings.setdefault(f"campaign_plan_{i}_name", defaults[0])
         settings.setdefault(f"campaign_plan_{i}_months", defaults[1])
@@ -822,7 +858,7 @@ def main():
     city_options = price_history_city_names()
     if not city_options:
         city_options = list(CITIES_DATA.keys())
-    # Shareable links: ?city=Dubai (City Hub), ?directory=1, ?collab=1, ?flights=1, ?ads=1, 
+    # Shareable links: ?city=Dubai (City Hub), ?directory=1, ?collab=1, ?flights=1, ?ads=1, ?promos=1
     query_city = _query_city_match(st.query_params.get("city", ""), city_options)
     if query_city and not st.session_state.get("query_city_applied"):
         st.session_state["query_city_applied"] = query_city
@@ -898,7 +934,7 @@ def main():
 
     # V5 layout: split banner first, then the page. Data-scope selector lives in the sidebar, the visitor
     # counter moved to the footer, so the first screen is the weekend question + destinations.
-    render_split_banner(settings, selected_page)
+    render_split_banner(settings, selected_page, st.session_state.get("hub_city", "") if selected_page == "🧳 Plan Your Trip" else "")
     render_free_campaign_cta(selected_page, settings)
     st.session_state.setdefault("global_data_mode", "Latest Snapshot Only")
     with st.sidebar.expander("⚙️ " + tr("Data scope")):
@@ -1076,7 +1112,7 @@ def main():
             c3.metric("🏆 Top Booking Site", stats_df['Best Site'].mode()[0])
             
             st.markdown("---")
-            st.subheader("🔥 Top Hotels per City")
+            st.subheader("🔥 Top 3 Hotels per City")
             for c in stats_df['City'].unique():
                 city_name = c.split(" ")[1]
                 c_df, c_map, _ = load_data(city_name, data_mode)
@@ -1155,6 +1191,8 @@ def main():
             settings["cooperation_phone"] = st.text_input("Cooperation WhatsApp number (WhatsApp only — no calls)", value=str(settings.get("cooperation_phone", "")))
             settings["cooperation_email"] = st.text_input("Cooperation email", value=str(settings.get("cooperation_email", "")))
             settings["site_url"] = st.text_input("Public site URL (used in share links)", value=str(settings.get("site_url", "https://triptrends.streamlit.app")))
+            settings["banner_slots"] = st.select_slider("Ad boxes in the top banner", options=[1, 2, 3], value=int(float(settings.get("banner_slots", 2))),
+                                                         help="2 is recommended. If there are more campaigns than boxes they rotate between visitors, and 'See all offers' lists everyone. Phones always show one box.")
             settings["snapshot_keep_days"] = st.number_input("Detailed price rows kept (days) — older rows become weekly statistics", min_value=30, max_value=730, value=int(settings.get("snapshot_keep_days", 120)), step=10)
             p1, p2 = st.columns(2)
             settings["monthly_campaign_price"] = p1.number_input("Monthly campaign ($)", min_value=0, value=int(settings.get("monthly_campaign_price", 10)), step=1)
@@ -1177,7 +1215,7 @@ def main():
                 if sheets_configured():
                     try:
                         flexible_rows = [[f"campaign_plan_{i}_{field}", settings[f"campaign_plan_{i}_{field}"]] for i in range(1, 5) for field in ("name", "months", "price")]
-                        append_rows("Settings", [["show_visitor_counter", str(bool(settings["show_visitor_counter"]))], ["show_explore_cards", str(bool(settings["show_explore_cards"]))], ["show_free_campaign_cta", str(bool(settings["show_free_campaign_cta"]))], ["free_campaign_pages", settings["free_campaign_pages"]], ["cooperation_phone", settings["cooperation_phone"]], ["cooperation_email", settings["cooperation_email"]], ["monthly_campaign_price", settings["monthly_campaign_price"]], ["quarterly_campaign_price", settings["quarterly_campaign_price"]], ["site_url", settings["site_url"]], ["snapshot_keep_days", settings["snapshot_keep_days"]]] + flexible_rows, headers=["Setting_Key", "Setting_Value"])
+                        append_rows("Settings", [["show_visitor_counter", str(bool(settings["show_visitor_counter"]))], ["show_explore_cards", str(bool(settings["show_explore_cards"]))], ["show_free_campaign_cta", str(bool(settings["show_free_campaign_cta"]))], ["free_campaign_pages", settings["free_campaign_pages"]], ["cooperation_phone", settings["cooperation_phone"]], ["cooperation_email", settings["cooperation_email"]], ["monthly_campaign_price", settings["monthly_campaign_price"]], ["quarterly_campaign_price", settings["quarterly_campaign_price"]], ["site_url", settings["site_url"]], ["banner_slots", settings["banner_slots"]], ["snapshot_keep_days", settings["snapshot_keep_days"]]] + flexible_rows, headers=["Setting_Key", "Setting_Value"])
                     except Exception as exc:
                         st.warning(f"Local setting saved, but Google Sheets setting could not be updated: {exc}")
                 st.success("Updated!")
@@ -1325,11 +1363,13 @@ def main():
                             st.error(f"Google Sheets write failed: {e}")
         with tab6:
             render_content_admin()
+            from triptrend_admin_tools_v2 import render_campaign_tools
+            render_campaign_tools()
         with tab5:
             st.markdown("---")
             render_admin_data_tab(settings, lambda: read_tab("Price_History", range_end="V"))
         with tab9:
-            render_student_admin()
+            render_student_admin(settings)
         with tab8:
             from triptrend_new_features_v2 import _records as _widget_records
             render_admin_preview(config, settings, city_options, render_targeted_widgets, _widget_records("Affiliate_Widgets"))

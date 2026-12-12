@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-MODULE_VERSION = "5.1"
+MODULE_VERSION = "5.3"
 
 from datetime import datetime, timedelta
 import hashlib
@@ -11,16 +11,17 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from google_sheets_adapter import append_rows, read_tab
+from google_sheets_adapter import append_rows, append_records, read_tab
 
 
 TAB_HEADERS = {
     "Campaign_Requests": [
-        "Request_ID", "Request_Date", "Advertiser_Name", "Contact_Name", "Email",
-        "Phone_or_WhatsApp", "Advertiser_Type", "Campaign_Type", "Offer_Title",
-        "Country", "City", "Target_Pages", "Selected_Plan", "Amount", "Currency",
-        "Trial_Request", "Start_Date", "End_Date", "Payment_Status", "Payment_Reference",
-        "Status", "Admin_Notes", "Approved_By", "Approved_At",
+        "Request_ID", "Request_Date", "Advertiser_Name", "Contact_Name", "Email", "Phone_or_WhatsApp",
+        "Preferred_Contact_Method", "Advertiser_Type", "Category_ID", "Campaign_Type", "Offer_Title",
+        "Short_Description", "Full_Description", "Country", "City", "Target_Pages", "Target_Audience", "Language",
+        "Start_Date", "End_Date", "Selected_Plan", "Amount", "Currency", "Trial_Request", "Link_URL", "Logo_URL",
+        "Image_URL", "Payment_Status", "Payment_Reference", "Payment_Submitted_At", "Payment_Deadline", "Status",
+        "Admin_Notes", "Approved_By", "Approved_At",
     ],
     "Engagement_Events": [
         "Event_ID", "Event_Date", "Event_Time", "Event_Type", "Campaign_ID", "Offer_ID",
@@ -99,7 +100,9 @@ def _active_offers() -> pd.DataFrame:
                 "Offer_Title": approved.get("Offer_Title", pd.Series("Travel campaign", index=approved.index)),
                 "Advertiser_Name": approved.get("Advertiser_Name", pd.Series("Travel Partner", index=approved.index)),
                 "City": approved.get("City", pd.Series("", index=approved.index)),
-                "Description": approved.get("Campaign_Type", pd.Series("Approved travel campaign", index=approved.index)),
+                "Description": approved["Short_Description"].where(approved["Short_Description"].astype(str).str.strip().ne(""), approved.get("Campaign_Type", "")) if "Short_Description" in approved.columns else approved.get("Campaign_Type", pd.Series("Approved travel campaign", index=approved.index)),
+                "Short_Description": approved.get("Short_Description", pd.Series("", index=approved.index)),
+                "Target_Pages": approved.get("Target_Pages", pd.Series("", index=approved.index)),
                 "Link_URL": approved.get("Link_URL", approved.get("Website_URL", pd.Series("", index=approved.index))),
                 "Status": approved.get("Status", pd.Series("Approved", index=approved.index)),
                 "Start_Display_Date": approved.get("Start_Date", pd.Series("", index=approved.index)),
@@ -267,14 +270,19 @@ def _render_campaign_form(config=None, plan_labels=None) -> None:
         trial = plan.startswith("Free")
         months, amount = plan_map.get(plan, (0, 0))
         end_date = (pd.to_datetime(start) + pd.DateOffset(months=int(months))).date().isoformat() if months else ""
-        row = [
-            f"REQ-{uuid.uuid4().hex[:10]}", _now().strftime("%Y-%m-%d %H:%M:%S"), name, contact, email,
-            phone, advertiser_type, campaign_type, title, country, city, "Monthly Travel Offers",
-            plan, amount, "USD", trial, str(start), end_date, "Pending Payment" if not trial else "Not Required", "",
-            "Pending Review", "", "", "",
-        ]
+        record = {
+            "Request_ID": f"REQ-{uuid.uuid4().hex[:10]}", "Request_Date": _now().strftime("%Y-%m-%d %H:%M:%S"),
+            "Advertiser_Name": name, "Contact_Name": contact, "Email": email, "Phone_or_WhatsApp": phone,
+            "Advertiser_Type": advertiser_type, "Campaign_Type": campaign_type, "Offer_Title": title,
+            "Short_Description": details.strip()[:160], "Full_Description": details.strip(),
+            "Country": country, "City": city, "Target_Pages": "Monthly Travel Offers", "Start_Date": str(start),
+            "End_Date": end_date, "Selected_Plan": plan, "Amount": amount, "Currency": "USD", "Trial_Request": trial,
+            "Link_URL": link.strip(), "Payment_Status": "Pending Payment" if not trial else "Not Required",
+            "Status": "Pending Review",
+        }
         try:
-            append_rows("Campaign_Requests", [row], headers=TAB_HEADERS["Campaign_Requests"])
+            # written by header NAME, so any column order in the sheet is safe
+            append_records("Campaign_Requests", [record], default_headers=TAB_HEADERS["Campaign_Requests"])
             st.success("Your campaign request was submitted for review.")
             if not trial:
                 st.info("Payment is reviewed manually. The campaign is not published until payment is confirmed.")

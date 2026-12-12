@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-MODULE_VERSION = "5.1"
+MODULE_VERSION = "5.3"
 from datetime import datetime
 import uuid
 import pandas as pd
@@ -15,6 +15,7 @@ def _append(tab, values):
 
 
 def _set_status(tab, row_index, status):
+    st.cache_data.clear()          # always edit the CURRENT sheet, never a cached copy
     rows = read_tab(tab)
     if not rows or row_index + 1 >= len(rows):
         return False
@@ -42,6 +43,7 @@ def _row_label(row, tab: str) -> str:
 
 
 def _set_fields(tab, row_index, updates):
+    st.cache_data.clear()
     rows = read_tab(tab)
     if not rows or row_index + 1 >= len(rows):
         return False
@@ -294,3 +296,81 @@ def render_content_admin():
                         st.caption("No pending items in this tab.")
     with tabs[5]:
         render_expert_admin()
+
+
+# ---------------- campaign requests: repair + link editor ----------------
+LEGACY_CAMPAIGN_HEADERS = ["Request_ID", "Request_Date", "Advertiser_Name", "Contact_Name", "Email", "Phone_or_WhatsApp", "Advertiser_Type",
+                           "Campaign_Type", "Offer_Title", "Country", "City", "Target_Pages", "Selected_Plan", "Amount", "Currency",
+                           "Trial_Request", "Start_Date", "End_Date", "Payment_Status", "Payment_Reference", "Status", "Admin_Notes",
+                           "Approved_By", "Approved_At"]
+_KNOWN_STATUS = {"pending review", "approved", "rejected", "under review", "published", "active", "featured"}
+
+
+def realign_campaign_rows(rows):
+    """Rows saved by the old form (24 values in a fixed order) sit under the wrong headers in a wider sheet.
+    Returns (fixed_rows, number_fixed). Admin edits made later (Status / Approved_By ...) are kept."""
+    if not rows or len(rows) < 2:
+        return rows, 0
+    headers = [str(h).strip() for h in rows[0]]
+    n = len(headers)
+    if n <= 24 or "Status" not in headers or headers[20] == "Status":
+        return rows, 0
+    pos = {h: i for i, h in enumerate(headers)}
+    out, fixed = [rows[0]], 0
+    for r in rows[1:]:
+        r = (list(r) + [""] * n)[:n]
+        legacy = dict(zip(LEGACY_CAMPAIGN_HEADERS, r[:24]))
+        if str(r[0]).startswith("REQ-") and str(r[20]).strip().lower() in _KNOWN_STATUS and str(r[pos["Offer_Title"]]).strip() != str(legacy["Offer_Title"]).strip():
+            for k in ("Status", "Admin_Notes", "Approved_By", "Approved_At"):
+                v = str(r[pos[k]]).strip()
+                if v:
+                    legacy[k] = r[pos[k]]            # keep what the admin changed after submission
+            if not str(legacy.get("Trial_Request", "")).strip():
+                legacy["Trial_Request"] = ""
+            new = [legacy.get(h, "") for h in headers]
+            out.append(new)
+            fixed += 1
+        else:
+            out.append(r)
+    return out, fixed
+
+
+def render_campaign_tools():
+    with st.expander("🛠️ Campaign requests — fix wrong columns / add the missing link", expanded=False):
+        st.caption("If a campaign was approved but does not appear, or its data sits under the wrong column titles, use this. "
+                   "Old submissions did not save the link or the description. / لو الإعلان اتوافق عليه وماظهرش، أو بياناته في أعمدة غلط، استخدم الأداة دي.")
+        st.cache_data.clear()
+        rows = read_tab("Campaign_Requests")
+        if not rows or len(rows) < 2:
+            st.info("No campaign requests yet.")
+            return
+        fixed_rows, n_fix = realign_campaign_rows(rows)
+        if n_fix:
+            st.warning(f"{n_fix} request(s) were saved under the wrong column titles.")
+            headers = fixed_rows[0]
+            show = pd.DataFrame([[r[headers.index(c)] if c in headers else "" for c in ("Request_ID", "Advertiser_Name", "Offer_Title", "City", "Status")] for r in fixed_rows[1:]],
+                                columns=["Request_ID", "Advertiser", "Offer title", "City", "Status"])
+            st.dataframe(show, hide_index=True, use_container_width=True)
+            ok = st.checkbox("I made a copy of the Google Sheet first", key="campaign_fix_backup")
+            if st.button(f"Fix {n_fix} request(s)", disabled=not ok, key="campaign_fix_btn"):
+                replace_tab("Campaign_Requests", fixed_rows)
+                st.success("Fixed. Now add each ad's link below, then it can appear at the top of the site.")
+                st.rerun()
+        else:
+            st.success("All requests are in the right columns.")
+        records = _records("Campaign_Requests")
+        if records.empty:
+            return
+        st.markdown("**Add or change an ad's link and text**")
+        pick = st.selectbox("Request", list(records.index), key="campaign_edit_pick",
+                            format_func=lambda i: f"{records.loc[i].get('Request_ID', '')} · {records.loc[i].get('Offer_Title', '')} · {records.loc[i].get('Status', '')}")
+        cur = records.loc[pick]
+        link = st.text_input("Link (https://…)", value=str(cur.get("Link_URL", "")), key="campaign_edit_link")
+        short = st.text_input("Short text shown in the banner (max 160 characters)", value=str(cur.get("Short_Description", "")), max_chars=160, key="campaign_edit_short")
+        title = st.text_input("Title", value=str(cur.get("Offer_Title", "")), key="campaign_edit_title")
+        if st.button("Save", key="campaign_edit_save"):
+            if link.strip() and not link.strip().lower().startswith(("http://", "https://")):
+                st.error("The link must start with https://")
+            elif _set_fields("Campaign_Requests", int(pick), {"Link_URL": link.strip(), "Short_Description": short.strip(), "Offer_Title": title.strip()}):
+                st.success("Saved.")
+                st.rerun()

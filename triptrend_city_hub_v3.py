@@ -2,7 +2,7 @@
 'Partner with us' page and the admin preview/data tools."""
 from __future__ import annotations
 
-MODULE_VERSION = "5.1"
+MODULE_VERSION = "5.3"
 
 import html
 import json
@@ -84,13 +84,23 @@ def inject_css():
 .tt-ad-cta{background:linear-gradient(135deg,#fff7e0,#ffe9b0);border:1px dashed #d9a400;color:#5a4300}
 .tt-ad-live{background:#eef7ff;border:1px solid #b9d9f5;color:#0b3a66}
 .tt-ad b{font-size:1.02rem}.tt-ad small{opacity:.8}
+.tt-banner{display:grid;gap:10px;margin-bottom:6px}
+.tt-banner.n1{grid-template-columns:1fr}.tt-banner.n2{grid-template-columns:1fr 1fr}.tt-banner.n3{grid-template-columns:repeat(3,1fr)}
+.tt-slot{display:block;border-radius:14px;padding:10px 14px;text-decoration:none!important;line-height:1.3;overflow:hidden;min-height:68px}
+.tt-slot b{display:block;font-size:.98rem}.tt-slot small{display:block;opacity:.8}
+.tt-slot span.tt-line{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;opacity:.9;font-size:.88rem}
+.tt-ad-live{background:#eef7ff;border:1px solid #b9d9f5;color:#0b3a66!important}
+.tt-ad-cta{background:linear-gradient(135deg,#fff7e0,#ffe9b0);border:1px dashed #d9a400;color:#5a4300}
+@media (max-width:1000px){.tt-banner.n3 .tt-ar{display:none}}
+@media (max-width:700px){.tt-banner{grid-template-columns:1fr!important}.tt-banner .tt-slot:nth-child(n+2){display:none}.tt-ar{display:none}}
 div[data-testid="stMetric"]{background:#f6f9fb;border-radius:12px;padding:10px 14px}
 @media (prefers-color-scheme: dark){div[data-testid="stMetric"]{background:#1a2430}.tt-ad-cta{color:#ffe9b0;background:#3a2d00}.tt-ad-live{background:#10263a;color:#cfe6fb;border-color:#24496b}}
 </style>""", unsafe_allow_html=True)
 
 
-# ---------------- banner (two halves) ----------------
-def _banner_offers(limit: int = 2) -> list[dict]:
+# ---------------- top banner (1-3 slots, rotating) ----------------
+def _banner_pool(city: str = "") -> list[dict]:
+    """Approved campaigns for the banner. A link is optional (an ad without a link is still shown, just not clickable)."""
     try:
         from campaign_features_v2 import _active_offers
         offers = _active_offers()
@@ -98,44 +108,56 @@ def _banner_offers(limit: int = 2) -> list[dict]:
         return []
     if offers is None or offers.empty:
         return []
-    o = offers.copy()
-    if "Featured" in o.columns:
-        o = o.assign(_f=o["Featured"].astype(str).str.lower().isin(["true", "1", "yes"])).sort_values("_f", ascending=False)
-    rows = o.head(8).to_dict("records")
-    random.Random(st.session_state.get("visitor_session_id", "x")).shuffle(rows)
     out = []
-    for r in rows:
-        link = safe_url(r.get("Link_URL"))
-        title = str(r.get("Offer_Title") or r.get("Title") or "").strip()
-        if title and link:
-            out.append({"title": title, "advertiser": str(r.get("Advertiser_Name") or ""), "link": link,
-                        "desc": str(r.get("Short_Description") or r.get("Description") or "")[:110],
-                        "city": str(r.get("City") or "")})
-        if len(out) >= limit:
-            break
+    for r in offers.to_dict("records"):
+        title = str(r.get("Offer_Title") or r.get("Title") or r.get("Advertiser_Name") or "").strip()
+        if not title:
+            continue
+        ocity = str(r.get("City") or "").strip()
+        general = ocity.lower() in {"", "general", "all", "all destinations", "nan"}
+        if city and not general and ocity.lower().replace(" ", "") != city.lower().replace(" ", ""):
+            continue                                        # a city page only shows general or same-city ads
+        out.append({"title": title, "advertiser": str(r.get("Advertiser_Name") or ""), "link": safe_url(r.get("Link_URL")),
+                    "desc": str(r.get("Short_Description") or r.get("Description") or "")[:110], "local": bool(city) and not general,
+                    "featured": str(r.get("Featured", "")).strip().lower() in {"true", "1", "yes"}})
+    # same-city first, then featured, then a fair rotation that changes per visitor and per day
+    seed = f"{st.session_state.get('visitor_session_id', 'x')}-{date.today()}"
+    random.Random(seed).shuffle(out)
+    out.sort(key=lambda o: (not o["local"], not o["featured"]))
     return out
 
 
-def render_split_banner(settings, page: str = ""):
-    """Wide banner split in two. Each half = a paid campaign when one is live, otherwise the 'Your ad here' call."""
+def render_split_banner(settings, page: str = "", city: str = ""):
+    """Wide banner above every page. 1-3 slots (default 2), English first then Arabic; the Arabic line is hidden on small
+    screens and phones show only the first slot. More ads than slots rotate between visitors; 'See all offers' lists everyone."""
     monthly, quarterly = plan_prices(settings)
-    offers = _banner_offers(2)
-    cols = st.columns(2)
-    for i, col in enumerate(cols):
-        with col:
-            if i < len(offers):
-                o = offers[i]
-                st.markdown(f"<div class='tt-ad tt-ad-live'><small>📣 {esc(tx('sponsored'))}"
-                            f"{' · ' + esc(o['advertiser']) if o['advertiser'] else ''}</small><br><b>{esc(o['title'])}</b>"
-                            f"<br><small>{esc(o['desc'])}</small></div>", unsafe_allow_html=True)
-                st.link_button("Open ↗", o["link"], use_container_width=True)
-            else:
-                st.markdown(f"<div class='tt-ad tt-ad-cta'><small>📢 {esc(tx('your_ad'))}</small><br>"
-                            f"<b>${esc(monthly)} / {esc(tx('per_month'))} · ${esc(quarterly)} / {esc(tx('three_months'))}</b>"
-                            f"<br><small>أضف إعلانك هنا — مسافرين بيقارنوا أسعار الفنادق</small></div>", unsafe_allow_html=True)
-                if st.button(f"📢 {tx('add_ad')}", key=f"banner_cta_{i}_{page}", use_container_width=True):
-                    st.session_state["pending_page"] = "💼 Advertise"
-                    st.rerun()
+    try:
+        slots = max(1, min(3, int(float(settings.get("banner_slots", 2)))))
+    except (TypeError, ValueError):
+        slots = 2
+    pool = _banner_pool(city)
+    shown = pool[:slots]
+    free_slots = slots - len(shown)
+    cells = []
+    for o in shown:
+        inner = (f"<small>📣 Sponsored<span class='tt-ar'> · إعلان</span>{' · ' + esc(o['advertiser']) if o['advertiser'] else ''}</small>"
+                 f"<b>{esc(o['title'])}</b>" + (f"<span class='tt-line'>{esc(o['desc'])}</span>" if o["desc"] else ""))
+        cells.append(f"<a class='tt-slot tt-ad-live' href='{esc(o['link'])}' target='_blank' rel='noopener noreferrer sponsored'>{inner}</a>" if o["link"]
+                     else f"<div class='tt-slot tt-ad-live'>{inner}</div>")
+    for _ in range(free_slots):
+        cells.append(f"<div class='tt-slot tt-ad-cta'><small>📢 Advertise here<span class='tt-ar'> · إعلانك هنا</span></small>"
+                     f"<b>Your ad here — ${esc(monthly)} / month · ${esc(quarterly)} / 3 months</b>"
+                     f"<span class='tt-line tt-ar'>أضف إعلانك هنا — {esc(monthly)}$ شهريًا · {esc(quarterly)}$ لـ 3 شهور</span></div>")
+    st.markdown(f"<div class='tt-banner n{slots}'>{''.join(cells)}</div>", unsafe_allow_html=True)
+    overflow = len(pool) - len(shown)
+    if free_slots or overflow > 0:
+        c1, c2, _sp = st.columns([2, 2, 6])
+        if free_slots and c1.button(f"📢 {tx('add_ad')}", key=f"banner_cta_{page}", use_container_width=True):
+            st.session_state["pending_page"] = "💼 Advertise"
+            st.rerun()
+        if overflow > 0 and c2.button(f"See all offers (+{overflow})", key=f"banner_all_{page}", use_container_width=True):
+            st.session_state["pending_page"] = "🎟️ Deals & Events"
+            st.rerun()
 
 
 # ---------------- home hero ----------------
@@ -332,10 +354,10 @@ def render_collab_page(config: dict, settings: dict, city_options):
     st.markdown("""<div class='tt-hero'><h1>🤝 تعاون معنا · Partner with TripTrend</h1>
 <p>أضف شركتك مجانًا، أو أعلن، أو اطلب صفحة خاصة بك — ونكبّر البيزنس مع بعض.<br>Add your business for free, advertise, or build a page of your own.</p></div>""",
                 unsafe_allow_html=True)
-    cards = [("🗂️ أضف شركتك مجانًا , Add Your company For Free", "Free directory listing with your own link — companies, guides, drivers, bloggers, affiliate pages.", "🗂️ Travel Partners Directory"),
-             (f"📢 Ads 10$ per Month or 20$ per 3 Months  أعلن (${monthly}/شهر · ${quarterly}/3 شهور)", "Banner + campaign cards on the pages travellers use to choose their weekend.", "💼 Advertise"),
-             ("✈️ صفحتك الخاصة  Your Own Page", "Your own TripTrend page: profile, offers and links — shareable as ?partner=your-name.", None),
-             ("💡Idea or suggestion  فكرة أو اقتراح", "Co-branded city guides, weekend packages, price-widgets for your website, data reports for hotels…", None)]
+    cards = [("🗂️ أضف شركتك مجانًا", "Free directory listing with your own link — companies, guides, drivers, bloggers, affiliate pages.", "🗂️ Travel Partners Directory"),
+             (f"📢 أعلن (${monthly}/شهر · ${quarterly}/3 شهور)", "Banner + campaign cards on the pages travellers use to choose their weekend.", "💼 Advertise"),
+             ("✈️ صفحتك الخاصة", "Your own TripTrend page: profile, offers and links — shareable as ?partner=your-name.", None),
+             ("💡 فكرة أو اقتراح", "Co-branded city guides, weekend packages, price-widgets for your website, data reports for hotels…", None)]
     cols = st.columns(2)
     for i, (title, body, target) in enumerate(cards):
         with cols[i % 2].container(border=True):
@@ -431,6 +453,15 @@ def render_admin_data_tab(settings, read_price_rows):
             st.success(f"Built {len(man['cities'])} cities. The change is live now; the GitHub build makes it permanent.")
         except Exception as exc:
             st.error(f"Build failed: {exc}")
+    if m:
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(ds.DATA_DIR.glob("*")):
+                z.write(f, f.name)
+        st.download_button("⬇️ Download the data files (zip)", buf.getvalue(), file_name="triptrend_data.zip", key="dl_snapshot",
+                           help="No GitHub secrets needed: unzip and upload these files into the 'data' folder of your repository.")
     st.info("**Old data:** detailed rows older than the window become weekly statistics (arrival-day charts keep using them). "
             "After a build shows the archive count, you can delete those old rows from the Price_History sheet to free space — "
             "the statistics are already stored in the repository.")
