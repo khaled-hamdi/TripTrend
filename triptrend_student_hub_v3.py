@@ -8,7 +8,7 @@ Storage = four small Google-Sheet tabs created on first use. Trust model:
 """
 from __future__ import annotations
 
-MODULE_VERSION = "5.1"
+MODULE_VERSION = "5.2"
 
 import hashlib
 import hmac
@@ -25,7 +25,8 @@ from google_sheets_adapter import append_rows
 
 STUDENT_PAGE = "🎓 Student Hub"
 SECTIONS = {"stay": "🏠 Find Accommodation", "community": "💬 Community", "list": "➕ List Your Property",
-            "budget": "🧮 Budget Calculator", "checklist": "✅ Moving Checklist"}
+            "provider": "🏢 Provider Area", "budget": "🧮 Budget Calculator", "checklist": "✅ Moving Checklist"}
+LEAD_STATUSES = ["New", "Contacted", "Viewing booked", "Rented via TripTrend", "Closed"]
 PROPERTY_TYPES = ["Room in shared flat", "Private room", "Studio", "Apartment", "Student residence / dorm", "Other"]
 PROVIDER_TYPES = ["Owner", "Real-estate office", "Company / residence operator", "Agent"]
 TOPICS = ["Housing", "Area & transport", "Costs", "Contracts & deposits", "University & admission", "Daily life", "Other"]
@@ -37,6 +38,8 @@ HEADERS = {
     "Student_Posts": ["Post_ID", "Parent_ID", "Created_At", "Author_Name", "Author_Kind", "Student_Status", "University", "City",
                       "Topic", "Title", "Body", "Budget", "Provider_ID", "Link_URL", "Status", "Admin_Notes"],
     "Student_Providers": ["Provider_ID", "Name", "Provider_Type", "Contact", "City", "Code_Hash", "Verified", "Status", "Notes", "Created_At"],
+    "Student_Leads": ["Lead_ID", "Created_At", "Listing_ID", "Provider_ID", "Provider_Name", "Student_Name", "Student_Contact", "University",
+                      "Move_In", "Budget", "Message", "Consent", "Status", "Notes"],
     "Student_Costs": ["City", "Currency", "Food_Monthly", "Transport_Monthly", "Utilities_Monthly", "Internet_Monthly", "Misc_Monthly", "Notes"],
 }
 
@@ -198,7 +201,32 @@ def _safety_box():
                "**Verified Provider** means the TripTrend team checked the provider before issuing a code.")
 
 
-def _card(row, key):
+def _lead_form(row, key):
+    lid = str(row.get("Listing_ID", ""))
+    with st.expander("📩 Request a viewing"):
+        with st.form(f"sh_lead_{lid}", clear_on_submit=True):
+            a, b = st.columns(2)
+            name = a.text_input("Your name / nickname *", key=f"{key}_n")
+            contact = b.text_input("WhatsApp or email *", key=f"{key}_c")
+            move_in = a.text_input("Move-in date (YYYY-MM-DD)", key=f"{key}_d")
+            budget = b.text_input("Your budget / month", key=f"{key}_b")
+            msg = st.text_area("Message (optional)", max_chars=400, key=f"{key}_m")
+            consent = st.checkbox("I agree to share my contact details with this provider so they can reply.", key=f"{key}_ok")
+            go = st.form_submit_button("Send request", type="primary")
+        if go:
+            if st.session_state.get("sh_lead_count", 0) >= 5:
+                st.error("You have sent several requests already. Please wait for the providers to reply.")
+            elif not (name.strip() and contact.strip() and consent):
+                st.error("Please add your name, a contact and tick the consent box.")
+            else:
+                _save("Student_Leads", [f"LEAD-{uuid.uuid4().hex[:8]}", datetime.now().strftime("%Y-%m-%d %H:%M:%S"), lid,
+                                        row.get("Provider_ID", ""), row.get("Provider_Name", ""), name.strip(), contact.strip(),
+                                        st.session_state.get("sh_uni", ""), move_in.strip(), budget.strip(), msg.strip(), "TRUE", "New", ""])
+                st.session_state["sh_lead_count"] = st.session_state.get("sh_lead_count", 0) + 1
+                st.success("Request sent. The provider will contact you.")
+
+
+def _card(row, key, hide_direct=False):
     with st.container(border=True):
         chips = []
         if truthy(row.get("Sponsored")):
@@ -219,15 +247,17 @@ def _card(row, key):
         st.caption(" · ".join(meta))
         st.write(str(row.get("Description", ""))[:260])
         st.caption(f"Listed by {row.get('Provider_Name', '')} ({row.get('Provider_Type', '')})")
+        direct = not hide_direct or truthy(row.get("Sponsored"))        # the lead form is the contact route when direct contact is hidden
         c1, c2 = st.columns(2)
         wa = "".join(ch for ch in str(row.get("Contact_WhatsApp", "")) if ch.isdigit())
-        if wa:
+        if wa and direct:
             c1.link_button("💬 WhatsApp", f"https://wa.me/{wa}?text={quote_plus('Hi, I found your place on TripTrend Student Hub.')}", key=f"{key}_wa")
         if safe_url(row.get("Link_URL")):
             c2.link_button("🔗 Details", safe_url(row["Link_URL"]), key=f"{key}_lnk")
+        _lead_form(row, key)
 
 
-def _section_stay(city_options, listings):
+def _section_stay(city_options, listings, settings=None):
     st.subheader("Find accommodation")
     st.caption("Search is independent of the Community: only listings from providers appear here.")
     live = live_listings(listings)
@@ -247,11 +277,19 @@ def _section_stay(city_options, listings):
     sort = d3.selectbox("Sort", ["Best match", "Price: low to high", "Closest to campus", "Newest"], key="sh_f_sort")
     res = filter_listings(live, city, uni, maxp or None, ptype, bills, ver, sort)
     st.caption(f"{len(res)} listing(s)")
-    for i, (_, row) in enumerate(res.head(30).iterrows()):
-        _card(row, f"sh_card_{i}")
+    hide = str((settings or {}).get("student_hide_direct_contact", "")).strip().lower() in {"true", "1", "yes"}
+    for i, (_, row) in enumerate(res.head(20).iterrows()):
+        _card(row, f"sh_card_{i}", hide)
     if res.empty:
         st.info("Nothing matches. Try removing a filter — or ask the Community about the area.")
     _safety_box()
+
+
+def _num(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _section_list(providers, settings):
@@ -295,6 +333,21 @@ def _section_list(providers, settings):
                                        (now + timedelta(days=60)).strftime("%Y-%m-%d"), ""])
             st.success("Published! ✅" if prov is not None else "Received — it will appear after a quick review.")
     st.markdown("---")
+    from triptrend_city_hub_v3 import plan_prices
+    monthly, quarterly = plan_prices(settings or {})
+    lead_fee = _num((settings or {}).get("student_lead_fee"))
+    commission = _num((settings or {}).get("student_commission_pct"))
+    st.markdown("#### Plans for providers")
+    st.markdown(f"- **Free listing** — appears in search after a quick review.\n"
+                f"- **✅ Verified** — free once the TripTrend team checks you: published instantly, can reply in the Community, and gets the **Provider Area** (your student requests).\n"
+                f"- **📣 Featured (Sponsored)** — shown first and always labelled: **${monthly} / month · ${quarterly} / 3 months** (same price as campaigns).")
+    if lead_fee or commission:
+        terms = []
+        if lead_fee:
+            terms.append(f"**${lead_fee:g} per student request** (pay-per-lead)")
+        if commission:
+            terms.append(f"**{commission:g}% of the first month's rent** for a rental that started through TripTrend (commission partners, by written agreement)")
+        st.markdown("- **Partner terms** — " + " or ".join(terms) + ". Contact us from *Partner with Us*.")
     st.markdown("**Want more visibility?** A **Sponsored** placement (always labelled) is available at the same price as a campaign.")
     if st.button("📢 See advertising plans", key="sh_to_ads"):
         st.session_state["pending_page"] = "💼 Advertise"
@@ -383,6 +436,50 @@ def _section_community(providers, city_options):
                     st.success("Reply sent for a quick check (it contained contact details)." if flagged else "Reply posted!")
 
 
+def _section_provider(providers, listings, leads):
+    from triptrend_admin_tools_v2 import _set_fields
+    st.subheader("Provider area")
+    st.caption("For verified providers: see the students who asked about your places and manage your listings. Use the verification code we gave you.")
+    code = st.text_input("Your verification code", type="password", key="sh_prov_code")
+    if not code.strip():
+        st.info("No code yet? Ask for verification from **Partner with Us** — it is free once we have checked you.")
+        return
+    prov = provider_for_code(providers, code)
+    if prov is None:
+        st.error("This code is not valid or the provider is disabled.")
+        return
+    pid = str(prov["Provider_ID"])
+    mine = listings[listings["Provider_ID"].astype(str).eq(pid)] if not listings.empty else listings
+    my_leads = leads[leads["Provider_ID"].astype(str).eq(pid)] if not leads.empty else leads
+    st.success(f"Welcome, {prov['Name']} ✅")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Listings", len(mine))
+    m2.metric("Student requests", len(my_leads))
+    m3.metric("New", int(my_leads["Status"].astype(str).eq("New").sum()) if not my_leads.empty else 0)
+    m4.metric("Rented via TripTrend", int(my_leads["Status"].astype(str).eq("Rented via TripTrend").sum()) if not my_leads.empty else 0)
+    if not mine.empty:
+        st.markdown("**Your listings**")
+        st.dataframe(mine[["Listing_ID", "City", "Area", "Property_Type", "Price_Monthly", "Status", "Sponsored", "Expires_At"]], hide_index=True, use_container_width=True)
+        pick = st.selectbox("Listing", list(mine.index), format_func=lambda i: f"{mine.loc[i, 'Listing_ID']} · {mine.loc[i, 'Area'] or mine.loc[i, 'City']} · {mine.loc[i, 'Status']}", key="sh_prov_listing")
+        a, b = st.columns(2)
+        if a.button("⏸/▶ Pause or resume", key="sh_prov_pause"):
+            cur = str(mine.loc[pick, "Status"]).lower()
+            _set_fields("Student_Listings", int(pick), {"Status": "Paused" if cur == "active" else "Active"}); st.cache_data.clear(); st.rerun()
+        if b.button("🔄 Renew for 60 days", key="sh_prov_renew"):
+            _set_fields("Student_Listings", int(pick), {"Expires_At": (date.today() + timedelta(days=60)).isoformat(), "Status": "Active"}); st.cache_data.clear(); st.rerun()
+    st.markdown("**Student requests**")
+    if my_leads.empty:
+        st.caption("No requests yet.")
+        return
+    st.dataframe(my_leads[["Created_At", "Listing_ID", "Student_Name", "Student_Contact", "University", "Move_In", "Budget", "Message", "Status"]].sort_values("Created_At", ascending=False),
+                 hide_index=True, use_container_width=True)
+    lpick = st.selectbox("Update a request", list(my_leads.index), format_func=lambda i: f"{my_leads.loc[i, 'Student_Name']} · {my_leads.loc[i, 'Status']}", key="sh_prov_lead")
+    new_status = st.selectbox("New status", LEAD_STATUSES, key="sh_prov_status")
+    if st.button("Save status", key="sh_prov_status_btn"):
+        _set_fields("Student_Leads", int(lpick), {"Status": new_status}); st.cache_data.clear(); st.rerun()
+    st.caption("Please keep statuses honest — 'Rented via TripTrend' is used for partner billing.")
+
+
 def _section_budget(city_options):
     st.subheader("Student budget calculator")
     costs = _recs("Student_Costs")
@@ -450,6 +547,7 @@ def render_student_hub(config, settings, city_options):
 أسكن، اسأل، وابدأ بميزانية واضحة.</p></div>""", unsafe_allow_html=True)
     listings = _recs("Student_Listings")
     providers = _recs("Student_Providers")
+    leads = _recs("Student_Leads") if st.session_state.get("sh_section") == SECTIONS["provider"] else pd.DataFrame()
     # ?student=community opens that section directly
     token = str(st.query_params.get("student", "")).strip().lower()
     if token in SECTIONS and not st.session_state.get("sh_deeplinked"):
@@ -458,11 +556,13 @@ def render_student_hub(config, settings, city_options):
     _profile(city_options, listings)
     section = st.radio("Section", list(SECTIONS.values()), horizontal=True, key="sh_section", label_visibility="collapsed")
     if section == SECTIONS["stay"]:
-        _section_stay(city_options, listings)
+        _section_stay(city_options, listings, settings)
     elif section == SECTIONS["community"]:
         _section_community(providers, city_options)
     elif section == SECTIONS["list"]:
         _section_list(providers, settings)
+    elif section == SECTIONS["provider"]:
+        _section_provider(providers, listings, _recs("Student_Leads"))
     elif section == SECTIONS["budget"]:
         _section_budget(city_options)
     else:
@@ -473,13 +573,14 @@ def render_student_hub(config, settings, city_options):
 
 
 # ---------------- admin ----------------
-def render_student_admin():
+def render_student_admin(settings=None):
     from triptrend_admin_tools_v2 import _set_fields
     st.subheader("🎓 Student Hub admin")
     st.info("**How it works (3 steps)**\n\n"
             "1️⃣ **Verified providers** — a landlord/office you checked yourself. You create a code for them; with it their listings go live at once and carry the ✅ badge.\n\n"
             "2️⃣ **Review queue** — anything that needs your OK appears here: listings from providers without a code, and student posts that contain a phone/link/email. Approve or Reject.\n\n"
             "3️⃣ **Sponsored content** — paid offers you add yourself; they are always labelled 'Sponsored Offer'.\n\n"
+            "4️⃣ **Student requests & billing** — every 'Request a viewing' lands here per provider; set a fee per request or a commission %.\n\n"
             "1) مزوّد موثّق: بتراجعه إنت وتديله كود · 2) طابور المراجعة: اللي محتاج موافقتك · 3) إعلان مدفوع: بتضيفه إنت وبيظهر مكتوب عليه Sponsored.")
     providers, listings, posts = _recs("Student_Providers"), _recs("Student_Listings"), _recs("Student_Posts")
     pend_l = listings[listings["Status"].astype(str).str.lower().eq("pending review")] if not listings.empty else listings
@@ -536,6 +637,29 @@ def render_student_admin():
         pk = st.selectbox("Listing", list(listings.index), format_func=lambda i: f"{listings.loc[i, 'Provider_Name']} · {listings.loc[i, 'City']} · {listings.loc[i, 'Status']}", key="sh_adm_list")
         if st.button("Toggle Sponsored", key="sh_adm_spons"):
             _set_fields("Student_Listings", int(pk), {"Sponsored": "FALSE" if truthy(listings.loc[pk, "Sponsored"]) else "TRUE"}); st.cache_data.clear(); st.rerun()
+
+    st.markdown("#### 📩 Student requests & billing")
+    st.caption("Every 'Request a viewing' is stored here. Use it to see which provider receives how many students — the basis for pay-per-lead or commission invoices.")
+    leads = _recs("Student_Leads")
+    fee = _num((settings or {}).get("student_lead_fee"))
+    if leads.empty:
+        st.caption("No requests yet.")
+    else:
+        g = leads.groupby("Provider_Name").agg(Requests=("Lead_ID", "count"), Rented=("Status", lambda x: int((x == "Rented via TripTrend").sum()))).reset_index()
+        if fee:
+            g["Amount due (leads)"] = g["Requests"] * fee
+        st.dataframe(g, hide_index=True, use_container_width=True)
+        st.download_button("⬇️ Download all requests (CSV)", leads.to_csv(index=False), file_name="student_leads.csv", key="sh_dl_leads")
+    st.markdown("**Business model settings**")
+    with st.form("sh_model", clear_on_submit=False):
+        a, b, c = st.columns(3)
+        lf = a.number_input("Fee per student request (USD, 0 = free)", min_value=0.0, value=_num((settings or {}).get("student_lead_fee")), step=1.0)
+        cm = b.number_input("Commission % of first month's rent (0 = none)", min_value=0.0, max_value=100.0, value=_num((settings or {}).get("student_commission_pct")), step=1.0)
+        hd = c.checkbox("Hide direct WhatsApp on listings (students must use the request form)", value=str((settings or {}).get("student_hide_direct_contact", "")).strip().lower() in {"true", "1", "yes"})
+        save = st.form_submit_button("Save")
+    if save:
+        append_rows("Settings", [["student_lead_fee", lf], ["student_commission_pct", cm], ["student_hide_direct_contact", str(bool(hd))]])
+        st.success("Saved. Visitors see the new terms on 'List Your Property'.")
 
     st.markdown("#### 💰 City cost references (optional, for the Budget Calculator)")
     with st.form("sh_costs", clear_on_submit=True):
