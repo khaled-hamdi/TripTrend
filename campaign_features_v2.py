@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-MODULE_VERSION = "5.3"
+MODULE_VERSION = "5.4"
 
 from datetime import datetime, timedelta
 import hashlib
@@ -189,7 +189,7 @@ def _campaign_plans(config=None):
     return plans
 
 
-def render_campaign_page(public_offer_id: str = "", config=None, mode: str = "all") -> None:
+def render_campaign_page(public_offer_id: str = "", config=None, mode: str = "all", city_options=()) -> None:
     """mode: "all" (gallery + form, legacy) · "gallery" (live offers only) · "submit" (the advertiser form only)."""
     if mode != "submit":
         st.title("📣 Monthly Travel Offers & Campaigns")
@@ -241,10 +241,10 @@ def render_campaign_page(public_offer_id: str = "", config=None, mode: str = "al
     elif st.button("Create Your Campaign", type="primary"):
         st.session_state["show_campaign_form"] = True
     if st.session_state.get("show_campaign_form"):
-        _render_campaign_form(config, plan_labels)
+        _render_campaign_form(config, plan_labels, city_options)
 
 
-def _render_campaign_form(config=None, plan_labels=None) -> None:
+def _render_campaign_form(config=None, plan_labels=None, city_options=()) -> None:
     with st.form("campaign_request_form"):
         name = st.text_input("Advertiser or creator name *")
         contact = st.text_input("Contact person *")
@@ -253,7 +253,14 @@ def _render_campaign_form(config=None, plan_labels=None) -> None:
         advertiser_type = st.selectbox("Advertiser type", ["Company", "Blogger", "Service", "Tour Guide", "Driver", "Hotel", "Other"])
         campaign_type = st.selectbox("Campaign type", ["Tour Package", "Hotel Offer", "Travel Service", "Creator Campaign", "Seasonal Campaign", "Other"])
         title = st.text_input("Offer or campaign title *")
-        city = st.text_input("City or destination")
+        ALL_DEST = "\U0001F30D All destinations (general ad)"
+        # A selectbox (not free text) so the ad reliably matches the site's own city pages — a typo in free
+        # text used to mean the ad silently never appeared anywhere except the general/home banner.
+        city_pick = st.selectbox("City / destination this ad targets *", [ALL_DEST] + list(city_options),
+                                 key="campaign_form_city",
+                                 help="Choose the exact destination page this ad should appear on, or 'All destinations' "
+                                      "to show it on the home page and every city as a general ad.")
+        city = "General" if city_pick == ALL_DEST else city_pick
         country = st.text_input("Country")
         details = st.text_area("Description and details *")
         plans = _campaign_plans(config)

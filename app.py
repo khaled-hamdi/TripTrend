@@ -696,15 +696,17 @@ def generate_marketing_facts(latest_df, history_df, col_map, city, lang="English
 st.set_page_config(page_title=f"TripTrend {APP_VERSION}", page_icon="🏨", layout="wide")
 
 REQUIRED_MODULE_VERSION = "5.1"
-REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter": "5.3", "triptrend_city_hub_v3": "5.3",
-                     "campaign_features_v2": "5.3", "triptrend_admin_tools_v2": "5.3"}      # modules that changed after 5.1
+REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter": "5.3", "triptrend_city_hub_v3": "5.4",
+                     "campaign_features_v2": "5.4", "triptrend_admin_tools_v2": "5.3", "data_store": "5.4",
+                     "triptrend_data_engine": "5.4"}      # modules that changed after 5.1
 
 
 def _outdated_files():
     """Returns (problems, reloaded). Shows the version found in each file; a stale in-memory copy is reloaded once."""
     import importlib
     names = ["triptrend_new_features_v2", "triptrend_admin_tools_v2", "triptrend_city_hub_v3", "triptrend_student_hub_v3",
-             "triptrend_insights_v3", "data_store", "analytics_buffer", "security_utils", "google_sheets_adapter", "campaign_features_v2"]
+             "triptrend_insights_v3", "data_store", "analytics_buffer", "security_utils", "google_sheets_adapter", "campaign_features_v2",
+             "triptrend_data_engine"]
     problems, reloaded = [], False
     for n in names:
         try:
@@ -836,7 +838,7 @@ def main():
     public_campaign = str(st.query_params.get("campaign", "")).strip()
     if public_campaign:
         st.title("📣 TripTrend Campaign")
-        render_campaign_page(public_campaign, config=config)
+        render_campaign_page(public_campaign, config=config, city_options=city_options)
         if st.button("Back to TripTrend"):
             st.query_params.clear(); st.rerun()
         return
@@ -934,7 +936,10 @@ def main():
 
     # V5 layout: split banner first, then the page. Data-scope selector lives in the sidebar, the visitor
     # counter moved to the footer, so the first screen is the weekend question + destinations.
-    render_split_banner(settings, selected_page, st.session_state.get("hub_city", "") if selected_page == "🧳 Plan Your Trip" else "")
+    _banner_city = (st.session_state.get("hub_city") or st.session_state.get(f"page_city_{selected_page}")
+                   or st.session_state.get("dates_city") or st.session_state.get("hotel_day_city")
+                   or st.session_state.get("professional_city") or "")
+    render_split_banner(settings, selected_page, _banner_city)
     render_free_campaign_cta(selected_page, settings)
     st.session_state.setdefault("global_data_mode", "Latest Snapshot Only")
     with st.sidebar.expander("⚙️ " + tr("Data scope")):
@@ -1034,13 +1039,13 @@ def main():
         st.markdown("---")
         render_events_explorer()
         st.markdown("---")
-        render_campaign_page(config=config, mode="gallery")
+        render_campaign_page(config=config, mode="gallery", city_options=city_options)
 
     elif selected_page == "💼 Advertise":
         st.title("💼 Advertise on TripTrend")
         render_advertiser_notice(config)
         st.success("No account needed: fill the form below and we will contact you. An account is optional (to track campaigns).")
-        render_campaign_page(config=config, mode="submit")
+        render_campaign_page(config=config, mode="submit", city_options=city_options)
         with st.expander("Optional: create an advertiser account"):
             render_advertiser_account_gate()
 
@@ -1068,7 +1073,7 @@ def main():
         render_ask_travel_expert()
 
     elif selected_page == "📣 Campaigns":
-        render_campaign_page(config=config, mode="gallery")
+        render_campaign_page(config=config, mode="gallery", city_options=city_options)
 
     elif selected_page == "🎥 Creator Hub":
         render_creator_hub()

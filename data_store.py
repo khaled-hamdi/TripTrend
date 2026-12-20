@@ -7,7 +7,7 @@ Detail older than KEEP_DAYS is summarised into weekly statistics that are kept f
 """
 from __future__ import annotations
 
-MODULE_VERSION = "5.1"
+MODULE_VERSION = "5.4"
 
 import json
 from datetime import datetime, timedelta
@@ -102,10 +102,22 @@ def normalize_frame(raw: pd.DataFrame):
     raw['Distance From places'] = ''
     raw['booking_dt'] = try_parse_dates(g('Booking_Date', None))
     raw['arrival_dt'] = try_parse_dates(g('Arrival_Date', None))
-    # Impossible dates (e.g. 2001) come from parsing mistakes in old uploads: drop them.
-    bad = raw['arrival_dt'].dt.year.lt(2024).fillna(False)
+    # Safety net: triptrend_data_engine.py now rejects these at import time, but older rows already sitting
+    # in the Sheet (imported before this fix, or edited by hand) can still have a date with no sensible
+    # relationship to the Import_Date of the same row (e.g. a 2001 date on a 2026 import, from a source
+    # cell such as "08/22/01" being misread as a two-digit year instead of 22 Aug 2026). Rather than drop
+    # the whole price row (losing a real price point), only the implausible date(s) are cleared, so the
+    # hotel's price still counts in averages — it just will not appear in arrival-day/lead-time charts.
+    imp_dt = try_parse_dates(g('Import_Date', None))
+    has_b, has_a = raw['booking_dt'].notna(), raw['arrival_dt'].notna()
+    booking_gap = (raw['booking_dt'] - imp_dt).dt.days.abs()
+    booking_bad = has_b & (imp_dt.isna() | (booking_gap > 730))
+    lead_days = (raw['arrival_dt'] - raw['booking_dt']).dt.days
+    order_bad = has_a & has_b & ~lead_days.between(0, 400)
+    stale_year_bad = raw['arrival_dt'].dt.year.lt(2024).fillna(False)   # catches rows with no usable Import_Date at all
+    bad = booking_bad | order_bad | stale_year_bad
     dropped = int(bad.sum())
-    raw = raw[~bad].copy()
+    raw.loc[bad, ['booking_dt', 'arrival_dt']] = pd.NaT
     # Keep the original columns readable: Sheets serial numbers (e.g. 46306) become 2026-11-02.
     raw['Booking_Date'] = raw['booking_dt'].dt.strftime('%Y-%m-%d').fillna('')
     raw['Arrival_Date'] = raw['arrival_dt'].dt.strftime('%Y-%m-%d').fillna('')
@@ -271,3 +283,59 @@ def load_city_snapshot(city: str, data_mode: str = 'All Data'):
     if data_mode == 'Latest Snapshot Only' and 'Import_Date' in df.columns and (df['Import_Date'] != '').any():
         df = df[df['Import_Date'] == df['Import_Date'].max()]
     return df.reset_index(drop=True), dict(COL_MAP), None
+
+
+# ---------------- diagnostics for dates already sitting in the Sheet ----------------
+def price_date_health(rows) -> dict:
+    """Finds Price_History rows whose Booking_Date/Arrival_Date make no sense against that row's own
+    Import_Date (see normalize_frame for why). Reports where the bad rows come from so the admin can see
+    which daily file needs re-checking, and returns enough to let an admin tool blank just those two
+    columns in place (via row_index, 1-based INCLUDING the header row, matching a Sheets range)."""
+    if not rows or len(rows) < 2:
+        return {"total_rows": 0, "bad_rows": 0, "by_city": pd.DataFrame(), "sample": pd.DataFrame(), "bad_row_indexes": []}
+    headers = [str(x).strip() for x in rows[0]]
+    width = len(headers)
+    body = [(list(r) + [''] * width)[:width] for r in rows[1:]]
+    raw = pd.DataFrame(body, columns=headers)
+    g = lambda name: raw[name] if name in raw.columns else pd.Series('', index=raw.index)
+    booking_dt, arrival_dt, imp_dt = try_parse_dates(g('Booking_Date')), try_parse_dates(g('Arrival_Date')), try_parse_dates(g('Import_Date'))
+    has_b, has_a = booking_dt.notna(), arrival_dt.notna()
+    booking_gap = (booking_dt - imp_dt).dt.days.abs()
+    booking_bad = has_b & (imp_dt.isna() | (booking_gap > 730))
+    lead_days = (arrival_dt - booking_dt).dt.days
+    order_bad = has_a & has_b & ~lead_days.between(0, 400)
+    bad = (booking_bad | order_bad).fillna(False)
+    out = {"total_rows": len(raw), "bad_rows": int(bad.sum())}
+    if not bad.any():
+        out["by_city"], out["sample"], out["bad_row_indexes"] = pd.DataFrame(), pd.DataFrame(), []
+        return out
+    city_col = 'City' if 'City' in raw.columns else None
+    file_col = 'Source_File' if 'Source_File' in raw.columns else None
+    group_cols = [c for c in (city_col, file_col) if c]
+    out["by_city"] = (raw.loc[bad, group_cols].assign(Rows=1).groupby(group_cols, dropna=False)['Rows'].count()
+                      .reset_index().sort_values('Rows', ascending=False)) if group_cols else pd.DataFrame()
+    show_cols = [c for c in ('City', 'Source_Hotel_Name', 'Hotel_Name', 'Import_Date', 'Booking_Date', 'Arrival_Date', 'Source_File') if c in raw.columns]
+    out["sample"] = raw.loc[bad, show_cols].head(30)
+    out["bad_row_indexes"] = [i + 2 for i in raw.index[bad]]     # +2 = header row + 1-based
+    out["headers"] = headers
+    out["booking_col"] = headers.index('Booking_Date') if 'Booking_Date' in headers else None
+    out["arrival_col"] = headers.index('Arrival_Date') if 'Arrival_Date' in headers else None
+    return out
+
+
+def clear_price_date_health(rows, health: dict):
+    """Blanks ONLY the Booking_Date/Arrival_Date cells for the rows price_date_health flagged. Prices and
+    every other column are untouched. Returns the full row set ready for google_sheets_adapter.replace_tab."""
+    bad_idx = {i - 2 for i in health.get("bad_row_indexes", [])}       # back to 0-based body index
+    bcol, acol = health.get("booking_col"), health.get("arrival_col")
+    out = [list(rows[0])]
+    width = len(rows[0])
+    for i, r in enumerate(rows[1:]):
+        r = (list(r) + [''] * width)[:width]
+        if i in bad_idx:
+            if bcol is not None:
+                r[bcol] = ''
+            if acol is not None:
+                r[acol] = ''
+        out.append(r)
+    return out

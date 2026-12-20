@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+MODULE_VERSION = "5.4"
+
 import hashlib
 import re
 import unicodedata
@@ -178,6 +180,23 @@ def read_city_sheet(ws: pd.DataFrame, city: str, source_file: str, import_id: st
     df['Booking_Date'] = primary_booking.fillna(fallback_booking)
     # Full dates are preferred; day names are retained as labels for later inference.
     df['Arrival_Date'] = [infer_arrival_date(b, a) for b, a in zip(df['Booking_Date'], df['day of arrival'])]
+
+    # Sanity check: a wrongly-typed date (e.g. a source cell such as "08/22/01" that pandas reads as
+    # 22 Aug 2001 instead of the intended 2026) does not just have the "wrong year" — it has no sensible
+    # relationship to the Import_Date of the same row at all. Rather than silently keep such a date (which
+    # then pollutes every arrival-day and booking-window statistic on the site), compare both dates against
+    # the row's own Import_Date and against each other, and clear whichever is not plausible.
+    import_ts = parse_date(import_date) if import_date else pd.Timestamp.now().normalize()
+    has_booking, has_arrival = df['Booking_Date'].notna(), df['Arrival_Date'].notna()
+    booking_gap = (df['Booking_Date'] - import_ts).dt.days.abs()
+    booking_bad = has_booking & (pd.isna(import_ts) | (booking_gap > 730))        # booking >2 years from the import date
+    lead = (df['Arrival_Date'] - df['Booking_Date']).dt.days
+    order_bad = has_arrival & has_booking & ~lead.between(0, 400)                 # arrival before booking, or absurdly far ahead
+    implausible = booking_bad | order_bad
+    rows_implausible_dates = int(implausible.sum())
+    if rows_implausible_dates:
+        df.loc[implausible, 'Booking_Date'] = pd.NaT
+        df.loc[implausible, 'Arrival_Date'] = pd.NaT
     df['Rate'] = pd.to_numeric(df['Rate'], errors='coerce')
     df['Stars'] = pd.to_numeric(df['Star'].astype(str).str.extract(r'(\d+(?:\.\d+)?)')[0], errors='coerce')
     df['Rating_Label'] = df['Rating'].map(clean_text)
@@ -201,6 +220,7 @@ def read_city_sheet(ws: pd.DataFrame, city: str, source_file: str, import_id: st
         'rows_with_price': int(out['Best_Price'].notna().sum()),
         'rows_missing_booking_date': int(out['Booking_Date'].isna().sum()),
         'rows_missing_arrival_date': int(out['Arrival_Date'].isna().sum()),
+        'rows_implausible_dates': rows_implausible_dates,
         'unique_hotels': int(out['Hotel_ID'].nunique()),
         'missing_headers': [k for k in HEADER_ALIASES if k not in mapped],
     }

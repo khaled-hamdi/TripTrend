@@ -2,7 +2,7 @@
 'Partner with us' page and the admin preview/data tools."""
 from __future__ import annotations
 
-MODULE_VERSION = "5.3"
+MODULE_VERSION = "5.4"
 
 import html
 import json
@@ -17,7 +17,7 @@ import streamlit as st
 
 import data_store as ds
 import triptrend_insights_v3 as ins
-from google_sheets_adapter import append_rows
+from google_sheets_adapter import append_rows, replace_tab
 
 DEFAULT_SITE_URL = "https://triptrends.streamlit.app"
 COLLAB_HEADERS = ["Request_ID", "Created_At", "Name", "Business_Type", "City", "Contact", "Interests", "Message",
@@ -115,8 +115,14 @@ def _banner_pool(city: str = "") -> list[dict]:
             continue
         ocity = str(r.get("City") or "").strip()
         general = ocity.lower() in {"", "general", "all", "all destinations", "nan"}
-        if city and not general and ocity.lower().replace(" ", "") != city.lower().replace(" ", ""):
-            continue                                        # a city page only shows general or same-city ads
+        # Match through canon_city on both sides (same alias map the rest of the site uses, e.g. Madina ->
+        # Madinah) so an ad set for a city still matches even if typed slightly differently or via an
+        # older free-text submission from before the City field became a selectbox.
+        # A city-specific ad shows ONLY on that city's own page — never on the home page or any other city
+        # (this is what keeps the home banner from filling up as more city-targeted ads are added). A
+        # "General" ad (the advertiser picked "All destinations") shows everywhere, including the home page.
+        if not general and (not city or ds.canon_city(ocity) != ds.canon_city(city)):
+            continue
         out.append({"title": title, "advertiser": str(r.get("Advertiser_Name") or ""), "link": safe_url(r.get("Link_URL")),
                     "desc": str(r.get("Short_Description") or r.get("Description") or "")[:110], "local": bool(city) and not general,
                     "featured": str(r.get("Featured", "")).strip().lower() in {"true", "1", "yes"}})
@@ -465,6 +471,35 @@ def render_admin_data_tab(settings, read_price_rows):
     st.info("**Old data:** detailed rows older than the window become weekly statistics (arrival-day charts keep using them). "
             "After a build shows the archive count, you can delete those old rows from the Price_History sheet to free space — "
             "the statistics are already stored in the repository.")
+
+    st.markdown("---")
+    st.subheader("🩺 Step 3 — Check for impossible dates already in the sheet")
+    st.caption("Looks for Booking_Date/Arrival_Date values that make no sense next to that row's own Import_Date — "
+               "for example a date typed as '08/22/01' that gets misread as the year 2001 instead of 2026. Such a row's "
+               "price is kept, but its date is cleared so it cannot distort 'cheapest day' charts. "
+               "/ بيدوّر على تواريخ غلط في الشيت، ويمسح التاريخ بس، ويسيب السعر.")
+    if st.button("🔍 Scan Price_History for impossible dates", key="date_health_scan"):
+        st.session_state["date_health_rows"] = read_price_rows()
+        st.session_state["date_health"] = ds.price_date_health(st.session_state["date_health_rows"])
+    health = st.session_state.get("date_health")
+    if health:
+        if health["bad_rows"] == 0:
+            st.success(f"No impossible dates found in {health['total_rows']:,} rows. ✅")
+        else:
+            st.warning(f"{health['bad_rows']:,} of {health['total_rows']:,} rows have an impossible date.")
+            if not health["by_city"].empty:
+                st.caption("By city and source file — this tells you which daily import to double-check:")
+                st.dataframe(health["by_city"], hide_index=True, use_container_width=True)
+            st.caption("A sample of the affected rows:")
+            st.dataframe(health["sample"], hide_index=True, use_container_width=True)
+            ok = st.checkbox("I made a copy of the Google Sheet first", key="date_health_backup")
+            if st.button(f"🧹 Clear the date on these {health['bad_rows']:,} row(s) (prices are kept)", disabled=not ok, key="date_health_clear"):
+                fixed_rows = ds.clear_price_date_health(st.session_state["date_health_rows"], health)
+                replace_tab("Price_History", fixed_rows)
+                st.session_state.pop("date_health", None)
+                st.session_state.pop("date_health_rows", None)
+                st.success("Done. Rebuild the snapshot above so the site stops using the old dates.")
+                st.rerun()
 
 
 def render_admin_preview(config, settings, city_options, render_widgets, widgets_df):
