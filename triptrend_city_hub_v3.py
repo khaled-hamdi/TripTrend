@@ -2,7 +2,7 @@
 'Partner with us' page and the admin preview/data tools."""
 from __future__ import annotations
 
-MODULE_VERSION = "5.4"
+MODULE_VERSION = "5.5"
 
 import html
 import json
@@ -324,14 +324,22 @@ def render_best_days_block(city: str, df_all: pd.DataFrame):
 
 
 def render_weather_events(city: str, weekend: dict | None, events: pd.DataFrame, weather: pd.DataFrame):
-    ww = weekend_weather(city, weekend, weather)
     st.markdown("### 🌦️ Weather & 🎟️ Events")
-    if ww:
-        cols = st.columns(len(ww))
-        for c, w in zip(cols, ww):
-            c.metric(w["day"], f"{w['max']}° / {w['min']}°")
-    else:
-        st.caption("No forecast stored for these dates yet.")
+    # A live weather widget configured for this exact city (Admin -> Affiliate Widgets, Category "Weather",
+    # City = this city) takes priority over the stored-data forecast below. Each city needs its own widget
+    # (e.g. weatherwidget.io's embed code is generated per city), so this follows the city filter that
+    # already exists for all other widgets rather than trying to template one generic snippet.
+    from triptrend_new_features_v2 import render_targeted_widgets
+    has_weather_widget = render_targeted_widgets("Plan Your Trip", city, limit=1, category="Weather", ignore_pages=True, title="")
+    if not has_weather_widget:
+        ww = weekend_weather(city, weekend, weather)
+        if ww:
+            cols = st.columns(len(ww))
+            for c, w in zip(cols, ww):
+                c.metric(w["day"], f"{w['max']}° / {w['min']}°")
+        else:
+            st.caption("No forecast stored for these dates yet.")
+    render_targeted_widgets("Plan Your Trip", city, limit=1, category="Currency", ignore_pages=True, title="")
     if events is None or events.empty:
         st.caption("No events listed for this city yet.")
         return

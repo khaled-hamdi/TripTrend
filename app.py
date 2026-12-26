@@ -696,9 +696,9 @@ def generate_marketing_facts(latest_df, history_df, col_map, city, lang="English
 st.set_page_config(page_title=f"TripTrend {APP_VERSION}", page_icon="🏨", layout="wide")
 
 REQUIRED_MODULE_VERSION = "5.1"
-REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter": "5.3", "triptrend_city_hub_v3": "5.4",
-                     "campaign_features_v2": "5.4", "triptrend_admin_tools_v2": "5.3", "data_store": "5.4",
-                     "triptrend_data_engine": "5.4"}      # modules that changed after 5.1
+REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter": "5.5", "triptrend_city_hub_v3": "5.5",
+                     "campaign_features_v2": "5.4", "triptrend_admin_tools_v2": "5.5", "data_store": "5.4",
+                     "triptrend_data_engine": "5.4", "triptrend_insights_v3": "5.5", "triptrend_new_features_v2": "5.5"}      # modules that changed after 5.1
 
 
 def _outdated_files():
@@ -979,7 +979,8 @@ def main():
             render_explore_cards(page_map, settings)
         else:
             st.session_state["hub_city"] = hub_city
-            if st.button("← All destinations", key="hub_back"):
+            back_col, _spacer = st.columns([1, 3])
+            if back_col.button("← All destinations", key="hub_back", use_container_width=True, type="secondary"):
                 st.session_state.pop("hub_city", None)
                 st.session_state.pop("query_city_applied", None)
                 st.query_params.pop("city", None)
@@ -1347,7 +1348,13 @@ def main():
                         st.session_state['daily_import_prepared'] = prepared
                         st.session_state['daily_import_hash'] = file_hash
                     except Exception as e:
-                        st.error(f"Import preview failed: {e}")
+                        if "RATE_LIMIT_EXCEEDED" in str(e) or "429" in str(e) or "Quota exceeded" in str(e):
+                            st.error("⏳ Google Sheets is temporarily rate-limited (too many reads in the last minute). "
+                                     "This is not an error in your file — **wait about a minute, then press the import button again** "
+                                     "(pressing it repeatedly right away only makes the wait longer). "
+                                     "/ جوجل شيت وصل لحد القراءات المسموحة دقيقيًا — استنى دقيقة وجرب تاني، ومتضغطش على الزر كذا مرة ورا بعض.")
+                        else:
+                            st.error(f"Import preview failed: {e}")
                         prepared = None
                 if prepared is not None:
                     st.dataframe(prepared['summary'], hide_index=True, use_container_width=True)

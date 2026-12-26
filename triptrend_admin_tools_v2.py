@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-MODULE_VERSION = "5.3"
+MODULE_VERSION = "5.5"
 from datetime import datetime
 import uuid
 import pandas as pd
@@ -187,7 +187,7 @@ def render_content_admin():
             c1, c2 = st.columns(2)
             partner = c1.text_input("Partner name *")
             category = c2.selectbox("Category", ["Flights", "Hotels", "Car Rentals", "Travel SIM", "Sim Card", "Airport Transfer", "Luggage Storage", "Tours", "Restaurants", "Tour Guides", "Other"])
-            city = c1.text_input("City (blank = all cities)")
+            city = c1.text_input("City (blank = all cities) — use the exact city name e.g. 'Dubai' so a Weather/Currency widget shows only on that city's page")
             page_choices = ["Plan Your Trip", "Flights", "Best Dates", "Hotel of the Day", "Deal Radar", "Traveler Guide", "Exclusive Deals", "Dashboard"]
             pages = ", ".join(c2.multiselect("Target pages", page_choices, default=["Plan Your Trip"]))
             placement = c1.selectbox("Placement", ["City Hub", "Inline", "Sidebar", "Featured", "Services"])
@@ -339,8 +339,20 @@ def render_campaign_tools():
     with st.expander("🛠️ Campaign requests — fix wrong columns / add the missing link", expanded=False):
         st.caption("If a campaign was approved but does not appear, or its data sits under the wrong column titles, use this. "
                    "Old submissions did not save the link or the description. / لو الإعلان اتوافق عليه وماظهرش، أو بياناته في أعمدة غلط، استخدم الأداة دي.")
-        st.cache_data.clear()
-        rows = read_tab("Campaign_Requests")
+        # This used to clear EVERY cache and re-read the sheet on every single Admin page view (whether or
+        # not this expander was opened), which was a major cause of hitting Google's 60-reads/minute quota.
+        # Now it only reads when the admin explicitly asks it to.
+        if st.button("🔍 Check campaign requests now", key="campaign_tools_scan"):
+            st.cache_data.clear()
+            try:
+                st.session_state["campaign_tools_rows"] = read_tab("Campaign_Requests")
+            except Exception as exc:
+                st.error(f"Could not read Campaign_Requests right now (Google Sheets may be rate-limited — wait a minute and try again): {exc}")
+                st.session_state.pop("campaign_tools_rows", None)
+        rows = st.session_state.get("campaign_tools_rows")
+        if rows is None:
+            st.caption("Not checked yet — click the button above.")
+            return
         if not rows or len(rows) < 2:
             st.info("No campaign requests yet.")
             return
@@ -354,6 +366,7 @@ def render_campaign_tools():
             ok = st.checkbox("I made a copy of the Google Sheet first", key="campaign_fix_backup")
             if st.button(f"Fix {n_fix} request(s)", disabled=not ok, key="campaign_fix_btn"):
                 replace_tab("Campaign_Requests", fixed_rows)
+                st.session_state.pop("campaign_tools_rows", None)
                 st.success("Fixed. Now add each ad's link below, then it can appear at the top of the site.")
                 st.rerun()
         else:
@@ -361,6 +374,7 @@ def render_campaign_tools():
         records = _records("Campaign_Requests")
         if records.empty:
             return
+        st.session_state.setdefault("campaign_tools_rows", rows)
         st.markdown("**Add or change an ad's link and text**")
         pick = st.selectbox("Request", list(records.index), key="campaign_edit_pick",
                             format_func=lambda i: f"{records.loc[i].get('Request_ID', '')} · {records.loc[i].get('Offer_Title', '')} · {records.loc[i].get('Status', '')}")

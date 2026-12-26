@@ -2,7 +2,7 @@
 Works on the frame produced by data_store.normalize_price_history / load_city_snapshot."""
 from __future__ import annotations
 
-MODULE_VERSION = "5.1"
+MODULE_VERSION = "5.5"
 
 import re
 from datetime import date, datetime, timedelta
@@ -91,7 +91,10 @@ def hotel_table(df: pd.DataFrame) -> pd.DataFrame:
 
 def affiliate_url(company: str, hotel: str, city: str, networks: dict) -> str | None:
     """networks = {company: url}. If the URL has {hotel} {city} {sub} placeholders they are filled
-    (deep link), otherwise the URL is used as is."""
+    (deep link), otherwise the URL is used as is. Returns None (never a malformed string) when the
+    network's stored URL is missing a scheme — st.link_button crashes the whole page on an invalid
+    URL, so a typo in Affiliate_Networks (e.g. "www.booking.com" instead of "https://...") must not
+    be able to take the site down; the hotel simply gets no Book button instead."""
     company = str(company or "").strip()
     url = networks.get(company)
     if not url:
@@ -99,8 +102,9 @@ def affiliate_url(company: str, hotel: str, city: str, networks: dict) -> str | 
         url = next((u for k, u in networks.items() if k.casefold() == low or (low and low in k.casefold())), None)
     if not url:
         return None
-    return (url.replace("{hotel}", quote_plus(str(hotel))).replace("{city}", quote_plus(str(city)))
-            .replace("{sub}", quote_plus(f"triptrend-{city}")))
+    filled = (str(url).strip().replace("{hotel}", quote_plus(str(hotel))).replace("{city}", quote_plus(str(city)))
+              .replace("{sub}", quote_plus(f"triptrend-{city}")))
+    return filled if filled.lower().startswith(("http://", "https://")) else None
 
 
 # ---------------- arrival / booking analysis ----------------

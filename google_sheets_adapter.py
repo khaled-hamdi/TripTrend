@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-MODULE_VERSION = "5.3"
+MODULE_VERSION = "5.5"
 
 import json
 import os
@@ -64,6 +64,28 @@ except Exception:  # outside Streamlit (build_snapshot.py, tests)
         return _svc
 
 
+def _execute(request, retries: int = 5):
+    """Run one Sheets API request with exponential backoff on 429 (quota) and transient 5xx errors.
+    Without this, a single busy minute (e.g. an import running at the same time someone opens Admin)
+    surfaces as a raw crash instead of the request just waiting a moment and succeeding."""
+    import time
+    try:
+        from googleapiclient.errors import HttpError
+    except Exception:
+        return request.execute()
+    last_exc = None
+    for attempt in range(retries + 1):
+        try:
+            return request.execute()
+        except HttpError as exc:
+            status = getattr(getattr(exc, 'resp', None), 'status', None)
+            last_exc = exc
+            if status not in (429, 500, 502, 503) or attempt == retries:
+                raise
+            time.sleep(min(2 ** attempt, 20))
+    raise last_exc
+
+
 def spreadsheet_id() -> str:
     value = os.getenv('TRIPTREND_SPREADSHEET_ID', '').strip()
     if not value:
@@ -80,9 +102,9 @@ def spreadsheet_id() -> str:
 
 
 def get_metadata():
-    return _service().spreadsheets().get(
+    return _execute(_service().spreadsheets().get(
         spreadsheetId=spreadsheet_id(), includeGridData=False
-    ).execute()
+    ))
 
 
 def list_tabs() -> list[str]:
@@ -102,15 +124,15 @@ def read_tab(tab_name: str, range_end: str = 'ZZ') -> list[list]:
         import streamlit as st
         @st.cache_data(ttl=90, show_spinner=False)
         def _cached(tab, end):
-            result = _service().spreadsheets().values().get(
+            result = _execute(_service().spreadsheets().values().get(
                 spreadsheetId=spreadsheet_id(), range=f"'{tab}'!A1:{end}",
-                majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE').execute()
+                majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE'))
             return result.get('values', [])
         return _cached(tab_name, range_end)
     except Exception:
-        result = _service().spreadsheets().values().get(
+        result = _execute(_service().spreadsheets().values().get(
             spreadsheetId=spreadsheet_id(), range=f"'{tab_name}'!A1:{range_end}",
-            majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE').execute()
+            majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE'))
         return result.get('values', [])
 
 
@@ -124,14 +146,14 @@ def read_range(tab_name: str, a1_range: str) -> list[list]:
         import streamlit as st
         @st.cache_data(ttl=120, show_spinner=False)
         def _cached(tab, cell_range):
-            return _service().spreadsheets().values().get(
+            return _execute(_service().spreadsheets().values().get(
                 spreadsheetId=spreadsheet_id(), range=f"'{tab}'!{cell_range}",
-                majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE').execute().get('values', [])
+                majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE')).get('values', [])
         return _cached(tab_name, a1_range)
     except Exception:
-        return _service().spreadsheets().values().get(
+        return _execute(_service().spreadsheets().values().get(
             spreadsheetId=spreadsheet_id(), range=f"'{tab_name}'!{a1_range}",
-            majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE').execute().get('values', [])
+            majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE')).get('values', [])
 
 
 _ENSURED: set = set()
@@ -151,28 +173,28 @@ def _ensure_tab_uncached(tab_name: str, headers: Sequence | None = None):
     metadata = get_metadata()
     titles = {s.get('properties', {}).get('title') for s in metadata.get('sheets', [])}
     if tab_name not in titles:
-        _service().spreadsheets().batchUpdate(
+        _execute(_service().spreadsheets().batchUpdate(
             spreadsheetId=spreadsheet_id(),
             body={'requests': [{'addSheet': {'properties': {'title': tab_name}}}]},
-        ).execute()
+        ))
     if headers:
         # Avoid the cached reader here: a missing tab used to raise an HTTP
         # error and stop the whole Admin Panel before the tab could be created.
         current = []
         try:
-            current = _service().spreadsheets().values().get(
+            current = _execute(_service().spreadsheets().values().get(
                 spreadsheetId=spreadsheet_id(), range=f"'{tab_name}'!A1:Z1",
                 majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE'
-            ).execute().get('values', [])
+            )).get('values', [])
         except Exception:
             current = []
         if not current or len(current[0]) < len(headers):
-            _service().spreadsheets().values().update(
+            _execute(_service().spreadsheets().values().update(
                 spreadsheetId=spreadsheet_id(),
                 range=f"'{tab_name}'!A1",
                 valueInputOption='RAW',
                 body={'values': [list(headers)]},
-            ).execute()
+            ))
 
 
 def append_rows(tab_name: str, rows: Iterable[Sequence], headers: Sequence | None = None, invalidate: bool = True):
@@ -181,13 +203,13 @@ def append_rows(tab_name: str, rows: Iterable[Sequence], headers: Sequence | Non
     values = [list(row) for row in rows]
     if not values:
         return None
-    result = _service().spreadsheets().values().append(
+    result = _execute(_service().spreadsheets().values().append(
         spreadsheetId=spreadsheet_id(),
         range=f"'{tab_name}'!A1",
         valueInputOption='USER_ENTERED',
         insertDataOption='INSERT_ROWS',
         body={'values': values},
-    ).execute()
+    ))
     if invalidate:
         # Content writes (forms, admin edits) refresh the caches; analytics use invalidate=False.
         try:
@@ -200,12 +222,12 @@ def append_rows(tab_name: str, rows: Iterable[Sequence], headers: Sequence | Non
 
 def replace_tab(tab_name: str, rows: Iterable[Sequence]):
     values = [list(row) for row in rows]
-    result = _service().spreadsheets().values().update(
+    result = _execute(_service().spreadsheets().values().update(
         spreadsheetId=spreadsheet_id(),
         range=f"'{tab_name}'!A1",
         valueInputOption='USER_ENTERED',
         body={'values': values},
-    ).execute()
+    ))
     try:                      # without this, the next admin action re-read the OLD cached rows and overwrote the last edit
         import streamlit as st
         st.cache_data.clear()
@@ -225,9 +247,9 @@ def append_records(tab_name: str, records: Iterable[dict], default_headers: Sequ
         return None
     head = []
     try:
-        head = _service().spreadsheets().values().get(
+        head = _execute(_service().spreadsheets().values().get(
             spreadsheetId=spreadsheet_id(), range=f"'{tab_name}'!A1:ZZ1",
-            majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE').execute().get('values', [])
+            majorDimension='ROWS', valueRenderOption='UNFORMATTED_VALUE')).get('values', [])
     except Exception:
         head = []
     headers = [str(h).strip() for h in head[0]] if head and head[0] else []

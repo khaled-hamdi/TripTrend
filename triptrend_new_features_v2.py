@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-MODULE_VERSION = "5.1"
+MODULE_VERSION = "5.5"
 
 from datetime import datetime
 import hashlib
@@ -586,12 +586,11 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
     render_city_partners(city)
 
     st.markdown("---")
+    # Quick Snapshot, the currency widget and the Trip Cost Calculator are always visible now — hiding
+    # city food/transport prices behind an extra click was confusing ("where did the prices go?").
+    # Only the heavier, less essential sections further down (the raw per-item cost table, traveler
+    # experiences and the Q&A box) stay behind a button.
     details_key = f"planner_details_loaded_{city_key(city)}"
-    if not st.session_state.get(details_key, False):
-        if st.button("💰 Trip cost calculator, traveler experiences & Q&A", use_container_width=True, key=f"load_trip_details_{city_key(city)}"):
-            st.session_state[details_key] = True
-            st.rerun()
-        return
     currency = external_currency()
     city_costs = city_prices_for_city(city)
     if city_costs.empty:
@@ -636,14 +635,7 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
         st.dataframe(pd.DataFrame(snapshot), hide_index=True, use_container_width=True)
     else:
         st.info("Additional city information is being collected. You can help by sharing your travel experience.")
-
-    st.subheader("🧾 City price snapshot")
-    selected_costs = city_costs[city_costs["City"].map(city_key).eq(city_key(city))] if not city_costs.empty else pd.DataFrame()
-    if selected_costs.empty:
-        st.info("No city-cost records were found for this destination.")
-    else:
-        price_cols = [c for c in ["Item_Name", "Raw_Price", "Raw_Range", "Category", "Currency"] if c in selected_costs.columns]
-        st.dataframe(selected_costs[price_cols].head(30), hide_index=True, use_container_width=True)
+    render_targeted_widgets("Plan Your Trip", city, limit=1, category="Currency", ignore_pages=True, title="")
 
     st.subheader("💰 Trip Cost Calculator — estimated range")
     c1, c2, c3 = st.columns(3)
@@ -669,6 +661,21 @@ def render_trip_planner(city: str, data_loader, data_mode: str, config: dict):
     st.metric("Estimated trip cost", f"${total_low:,.0f} – ${total_high:,.0f}")
     st.caption("This is a range based on available hotel, service, and traveler-contributed data—not a fixed quote.")
     st.dataframe(pd.DataFrame([{"Item": k, "Low": round(v[0]), "High": round(v[1])} for k, v in known_ranges.items()]), hide_index=True, use_container_width=True)
+
+    if not st.session_state.get(details_key, False):
+        if st.button("🧾 City cost table, traveler experiences & Q&A", use_container_width=True, key=f"load_trip_details_{city_key(city)}"):
+            st.session_state[details_key] = True
+            st.rerun()
+        st.markdown("---")
+        return
+
+    st.subheader("🧾 City price snapshot")
+    selected_costs = city_costs[city_costs["City"].map(city_key).eq(city_key(city))] if not city_costs.empty else pd.DataFrame()
+    if selected_costs.empty:
+        st.info("No city-cost records were found for this destination.")
+    else:
+        price_cols = [c for c in ["Item_Name", "Raw_Price", "Raw_Range", "Category", "Currency"] if c in selected_costs.columns]
+        st.dataframe(selected_costs[price_cols].head(30), hide_index=True, use_container_width=True)
 
     exp = _records("Travel_Experiences")
     if not exp.empty and "City" in exp.columns:
