@@ -695,10 +695,13 @@ def generate_marketing_facts(latest_df, history_df, col_map, city, lang="English
 # ======================================================================================
 st.set_page_config(page_title=f"TripTrend {APP_VERSION}", page_icon="🏨", layout="wide")
 
-REQUIRED_MODULE_VERSION = "5.1"
+REQUIRED_MODULE_VERSION = "5.1"      # fallback requirement for modules NOT listed in REQUIRED_VERSIONS below
 REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter": "5.5", "triptrend_city_hub_v3": "5.5",
                      "campaign_features_v2": "5.4", "triptrend_admin_tools_v2": "5.5", "data_store": "5.4",
-                     "triptrend_data_engine": "5.4", "triptrend_insights_v3": "5.5", "triptrend_new_features_v2": "5.5"}      # modules that changed after 5.1
+                     "triptrend_data_engine": "5.4", "triptrend_insights_v3": "5.5", "triptrend_new_features_v2": "5.5",
+                     "analytics_buffer": "5.1", "security_utils": "5.1"}      # EVERY checked module pinned explicitly
+                     # on purpose, so a future baseline bump can never falsely flag an untouched file as outdated.
+APP_RELEASE = "5.5"      # bump this with every app.py release; shown in Admin -> Settings as a simple release number
 
 
 def _outdated_files():
@@ -1184,6 +1187,15 @@ def main():
             user_list = {k:v for k,v in config.items() if k not in ["_settings", "_sponsors", "_stats", "_affiliate_networks", "_affiliate_widgets", "_travel_tips", "_paid_ads"]}
             st.dataframe(pd.DataFrame.from_dict(user_list, orient='index').reset_index().rename(columns={'index':'User'}), hide_index=True)
         with tab2:
+            # Quick self-check for "did my file upload actually apply?" — compare these numbers against
+            # whatever version Claude says the latest files should be. If this box still shows an old
+            # version after uploading new files, the upload or the GitHub Reboot did not take effect yet.
+            with st.expander("🔧 Code version (for checking an update actually applied)", expanded=False):
+                st.code(f"app.py release = {APP_RELEASE}\n" +
+                       "\n".join(f"{k} = {v}" for k, v in sorted(REQUIRED_VERSIONS.items())), language=None)
+                st.caption("If you just uploaded new files and these numbers look unchanged, use GitHub's file page to confirm "
+                           "the file's own MODULE_VERSION line matches, then Manage app → Reboot (a git push alone can take a minute, "
+                           "or may need a manual Reboot if the app seems stuck).")
             settings["public_access"] = st.toggle("🔓 Public Access", value=settings.get("public_access", False))
             settings["show_visitor_counter"] = st.toggle("👥 Show visitor counter publicly", value=settings.get("show_visitor_counter", True))
             settings["show_explore_cards"] = st.toggle("🧭 Show Explore TripTrend cards", value=settings.get("show_explore_cards", True))
