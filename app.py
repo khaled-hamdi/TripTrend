@@ -696,12 +696,12 @@ def generate_marketing_facts(latest_df, history_df, col_map, city, lang="English
 st.set_page_config(page_title=f"TripTrend {APP_VERSION}", page_icon="🏨", layout="wide")
 
 REQUIRED_MODULE_VERSION = "5.1"      # fallback requirement for modules NOT listed in REQUIRED_VERSIONS below
-REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter": "5.5", "triptrend_city_hub_v3": "5.5",
+REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter": "5.5", "triptrend_city_hub_v3": "5.6",
                      "campaign_features_v2": "5.4", "triptrend_admin_tools_v2": "5.5", "data_store": "5.4",
                      "triptrend_data_engine": "5.4", "triptrend_insights_v3": "5.5", "triptrend_new_features_v2": "5.5",
                      "analytics_buffer": "5.1", "security_utils": "5.1"}      # EVERY checked module pinned explicitly
                      # on purpose, so a future baseline bump can never falsely flag an untouched file as outdated.
-APP_RELEASE = "5.5"      # bump this with every app.py release; shown in Admin -> Settings as a simple release number
+APP_RELEASE = "5.6"      # bump this with every app.py release; shown in Admin -> Settings as a simple release number
 
 
 def _outdated_files():

@@ -2,7 +2,7 @@
 'Partner with us' page and the admin preview/data tools."""
 from __future__ import annotations
 
-MODULE_VERSION = "5.5"
+MODULE_VERSION = "5.6"
 
 import html
 import json
@@ -256,7 +256,13 @@ def render_hotels_block(city: str, sel: pd.DataFrame, config: dict):
         st.info("No priced hotels for this selection yet.")
         return h
     nets = config.get("_affiliate_networks", {})
-    h["Book"] = [ins.affiliate_url(c, n, city, nets) for c, n in zip(h["best_company"], h["hotel"])]
+    # affiliate_url() returns Python None when a hotel has no usable affiliate link, but assigning a list
+    # containing None into a pandas column can silently turn it into float NaN instead — and `if nan:` is
+    # TRUE in Python (NaN is truthy), so the "if r['Book']:" guard below would pass and st.link_button
+    # would receive a NaN, crashing the whole page with a TypeError. Normalising to "" here removes any
+    # ambiguity: "" is reliably falsy and LinkColumn renders it as blank either way.
+    h["Book"] = pd.Series([ins.affiliate_url(c, n, city, nets) for c, n in zip(h["best_company"], h["hotel"])],
+                          index=h.index, dtype="object").fillna("")
     top = h[h["rate"].fillna(0) > 0].sort_values("value_score", ascending=False).head(3)
     st.markdown("#### 🏆 Best value for this weekend")
     cols = st.columns(max(1, len(top)))
@@ -265,7 +271,7 @@ def render_hotels_block(city: str, sel: pd.DataFrame, config: dict):
             st.markdown(f"**{esc(r['hotel'])}**")
             st.caption(f"{'★' * int(r['stars']) if pd.notna(r['stars']) else ''} · {esc(r['location'])}")
             st.metric("Avg / night", f"${r['avg_price']:,.0f}", help=f"Rating {r['rate']}")
-            if r["Book"]:
+            if isinstance(r["Book"], str) and r["Book"]:
                 st.link_button(f"Book on {r['best_company']} ↗", r["Book"], use_container_width=True)
     st.markdown("#### 🏨 All hotels")
     sort_opts = ["Price", "Rating", "Best value"] + (["Closest to centre / landmark"] if h["km"].notna().any() else [])
