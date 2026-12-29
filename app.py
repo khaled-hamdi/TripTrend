@@ -82,7 +82,8 @@ from analytics_buffer import enqueue_visit
 from security_utils import verify_password, default_admin_entry, default_download_code
 from triptrend_student_hub_v3 import render_student_hub, render_student_admin
 from triptrend_city_hub_v3 import (inject_css, render_split_banner, render_home_hero,
-                                   render_collab_page, render_admin_data_tab, render_admin_preview)
+                                   render_collab_page, render_admin_data_tab, render_admin_preview,
+                                   trigger_snapshot_workflow)
 
 # ======================================================================================
 # --- USER MANAGEMENT & PERSISTENCE ---
@@ -701,7 +702,7 @@ REQUIRED_VERSIONS = {"triptrend_student_hub_v3": "5.2", "google_sheets_adapter":
                      "triptrend_data_engine": "5.4", "triptrend_insights_v3": "5.5", "triptrend_new_features_v2": "5.5",
                      "analytics_buffer": "5.1", "security_utils": "5.1"}      # EVERY checked module pinned explicitly
                      # on purpose, so a future baseline bump can never falsely flag an untouched file as outdated.
-APP_RELEASE = "5.6"      # bump this with every app.py release; shown in Admin -> Settings as a simple release number
+APP_RELEASE = "5.7"      # bump this with every app.py release; shown in Admin -> Settings as a simple release number
 
 
 def _outdated_files():
@@ -1323,25 +1324,9 @@ def main():
                         st.info("Next: Admin → 🗄️ Data → build the snapshot so visitors see the new prices.")
                     except Exception as exc:
                         st.error(f"Google Sheets write failed. You can safely retry; already written rows will be deduplicated. Details: {exc}")
-            st.markdown('---')
-            st.subheader('🛠️ Repair dates from the original Excel file')
-            st.caption('Upload the original workbook that contains the correct booking and arrival dates. Existing Price_History rows will be matched and updated without adding duplicates.')
-            repair_file = st.file_uploader('Choose original workbook for date repair', type=['xlsx'], key='date_repair_file')
-            if repair_file is not None and st.button('🛠️ Repair Booking_Date and Arrival_Date', key='repair_dates_button'):
-                import tempfile
-                repair_path = tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx')
-                repair_path.write(repair_file.getvalue())
-                repair_path.close()
-                try:
-                    if repair_dates_from_workbook is None:
-                        raise RuntimeError('The uploaded triptrend_import_to_sheets_v2.py is outdated. Replace it with the file from the TripTrend V3 package, then reboot Streamlit.')
-                    repair_result = repair_dates_from_workbook(repair_path.name)
-                    refresh_price_data()
-                    st.success(f"Date repair completed: {repair_result['updated']} rows updated.")
-                    st.info(f"Unmatched: {repair_result['unmatched']} · Ambiguous: {repair_result['ambiguous']} · Existing rows: {repair_result['total_existing']}")
-                except Exception as exc:
-                    st.error(f"Date repair failed: {exc}")
-
+            st.markdown("## 📥 Add a new city's hotel prices")
+            st.caption("This is the normal weekly step: pick your Excel file below, review it, approve it, then publish it. "
+                       "/ دي الخطوة العادية الأسبوعية: اختار ملف الإكسيل تحت، راجعه، اعتمده، ثم انشره.")
             uploaded = st.file_uploader("Choose daily workbook", type=['xlsx'], key='daily_import_file')
             if uploaded is not None:
                 import tempfile
@@ -1381,10 +1366,42 @@ def main():
                             st.session_state.pop('daily_import_prepared', None)
                             st.session_state.pop('daily_import_hash', None)
                             refresh_price_data()
-                            st.info("Next: Admin → 🗄️ Data → build the snapshot so visitors see the new prices.")
-                            st.success(f"Import completed: {result['history_added']} price records, {result['master_added']} hotels, {result['aliases_added']} aliases.")
+                            st.success(f"Saved: {result['history_added']} price records, {result['master_added']} hotels, {result['aliases_added']} aliases.")
+                            st.session_state['show_publish_now'] = True
                         except Exception as e:
                             st.error(f"Google Sheets write failed: {e}")
+                    if st.session_state.get('show_publish_now'):
+                        st.warning("⚠️ Visitors don't see this yet — the site reads separate fast files, not the Sheet directly.")
+                        if st.button("📣 Publish now so visitors see it", type="primary", key="publish_now_inline", use_container_width=True):
+                            try:
+                                man = ds.build_snapshot(read_tab("Price_History", range_end="V"),
+                                                        keep_days=int(settings.get("snapshot_keep_days", ds.KEEP_DAYS_DEFAULT)))
+                                st.cache_data.clear()
+                                st.success(f"✅ Live now ({len(man['cities'])} cities).")
+                            except Exception as exc:
+                                st.error(f"Instant publish failed: {exc}")
+                            ok, msg = trigger_snapshot_workflow()
+                            (st.success if ok else st.info)(("Saved permanently too. " if ok else "") + msg)
+                            st.session_state['show_publish_now'] = False
+
+            st.markdown("---")
+            with st.expander("🔧 Advanced: fix missing booking/arrival dates in an OLD import (rare — skip this unless Claude told you to use it)", expanded=False):
+                st.caption("Only use this if a previous import is missing dates. For a normal new file, use 'Choose daily workbook' above instead.")
+                repair_file = st.file_uploader('Original workbook that has the correct dates', type=['xlsx'], key='date_repair_file')
+                if repair_file is not None and st.button('🛠️ Repair Booking_Date and Arrival_Date', key='repair_dates_button'):
+                    import tempfile
+                    repair_path = tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx')
+                    repair_path.write(repair_file.getvalue())
+                    repair_path.close()
+                    try:
+                        if repair_dates_from_workbook is None:
+                            raise RuntimeError('The uploaded triptrend_import_to_sheets_v2.py is outdated. Replace it with the file from the TripTrend V3 package, then reboot Streamlit.')
+                        repair_result = repair_dates_from_workbook(repair_path.name)
+                        refresh_price_data()
+                        st.success(f"Date repair completed: {repair_result['updated']} rows updated.")
+                        st.info(f"Unmatched: {repair_result['unmatched']} · Ambiguous: {repair_result['ambiguous']} · Existing rows: {repair_result['total_existing']}")
+                    except Exception as exc:
+                        st.error(f"Date repair failed: {exc}")
         with tab6:
             render_content_admin()
             from triptrend_admin_tools_v2 import render_campaign_tools
